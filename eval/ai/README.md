@@ -1,14 +1,14 @@
 # AI evals
 
 TypeScript evals for hybrid search and the assistant. They run against the real
-stack (Supabase, OpenAI embeddings, the Go API, and whichever model the backend
+stack (Supabase, Gemini embeddings, the Go API, and whichever model the backend
 is configured with), so results reflect what visitors get. Node 24 runs the
 TypeScript directly.
 
 ```bash
 cd eval/ai
 npm ci
-npm run eval:search                # retrieval eval, needs SUPABASE_* and OPENAI_API_KEY
+npm run eval:search                # retrieval eval, needs SUPABASE_* and GEMINI_API_KEY
 npm run eval:assistant             # agent eval, needs a running backend
 npm run eval:assistant injection   # one category
 npm run typecheck && npm test      # what CI runs
@@ -23,6 +23,11 @@ printed as a table.
 
 This eval calls `search_titles_hybrid` directly in three modes: keyword only (no
 query vector), semantic only (keyword and title weights set to 0), and hybrid.
+Each query is embedded with `EMBED_MODEL` (default `gemini-embedding-001`),
+`RETRIEVAL_QUERY`, 1536 dimensions and L2 normalization, the backend's
+settings. A run makes 33 embedding calls, under the free tier's 100 a
+minute. Run it only after the catalog is re-embedded (`scripts/README.md`), since
+query and catalog vectors must come from the same model.
 
 - **Title lookups** (15, including typos such as "intersteller"): MRR@10 and
   Hit@1 against the exact title.
@@ -58,7 +63,7 @@ A request error always counts as a failure. The summary adds pick-level
 constraint satisfaction, ungrounded picks caught, fallbacks, mean tool calls,
 p50 and p95 latency, and tokens per run.
 
-## Results (September 28, 2026)
+## Results (September 28, 2026, with text-embedding-3-small)
 
 | Retrieval | Title MRR@10 | Description P@10 |
 |-----------|--------------|------------------|

@@ -73,6 +73,30 @@ When every target appears in the ranked list, NDCG matches `eval/eval_rankers.py
 
 Confidence intervals resample users with replacement (1,000 seeded resamples, 95% percentile intervals). Model comparisons use paired differences on the same users and the same resamples.
 
+Coverage is reported without an interval. It counts distinct titles across users, and a resample drawn with replacement holds only about 63% of the distinct users, so resampled coverage sits below the full-sample value and a percentile interval would not contain it.
+
+## Models
+
+- **Popularity:** positives in the 365 days before the cutoff, the same list for every user. Ties fall back to all-time positives.
+- **EASE:** closed-form item-item weights, `B = I - P / diag(P)` with `P = (XᵀX + λI)⁻¹` and a zero diagonal, solved in float32 with a Cholesky factorisation. λ is picked from {100, 250, 500, 1000, 2000} by validation NDCG@10.
+- **EASE top-20:** EASE with each title's 20 largest outgoing weights kept, the form that will be served. Its λ is picked separately on the same grid.
+
+Each config in `configs/` fixes the universe, masking, split dates, model grid and seed. One run tunes on 2022, refits on everything before 2023, ranks the top 50 for every test user and writes `results/<config>-<date>.json` with metrics per slice, paired differences, the regime summary, the git commit, the hardware, the runtime and the peak memory.
+
+```sh
+.venv/bin/python -m cinematch_research.harness configs/ucm.toml configs/ucm-masked.toml
+.venv/bin/python -m cinematch_research.harness configs/u20k.toml
+.venv/bin/python -m cinematch_research.harness configs/u20k-masked.toml
+.venv/bin/python -m cinematch_research.report  # rewrite the tables below
+```
+
+Run the u20k configs one per process: a 20,000-item EASE holds about three 1.6 GB matrices at once.
+
+## Results
+
+<!-- results:start -->
+<!-- results:end -->
+
 ## License
 
 See [NOTICE-MovieLens.md](NOTICE-MovieLens.md). MovieLens data is for non-commercial use only and is never committed.

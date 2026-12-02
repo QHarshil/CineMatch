@@ -1,0 +1,24 @@
+# As u20k, with pre-cutoff interactions on 2021+ releases hidden from the models.
+name = "u20k-masked"
+universe = "u20k"
+mask_recent = true
+seed = 20260101
+
+[split]
+validation_start = 2022-01-01
+test_start = 2023-01-01
+
+[evaluation]
+top_n = 50
+bootstrap_resamples = 1000
+batch_size = 1024
+
+[models.popularity]
+window_days = 365
+
+[models.ease]
+lambdas = [100, 250, 500, 1000, 2000]
+
+[models.ease_top20]
+lambdas = [100, 250, 500, 1000, 2000]
+neighbors = 20

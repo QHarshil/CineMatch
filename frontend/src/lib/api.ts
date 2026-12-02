@@ -8,7 +8,8 @@ import type {
 } from "@/types/movie";
 import { authHeaders } from "./assistant-stream";
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+/** The only API origin; every request and the CSP connect-src derive from it. A trailing slash is dropped so paths join cleanly. */
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
 
 /** Thrown when the API returns 429 Too Many Requests. */
 export class RateLimitError extends Error {

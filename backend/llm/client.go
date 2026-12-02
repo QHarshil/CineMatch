@@ -10,10 +10,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/harshilc/cinematch-backend/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Message roles.
@@ -122,7 +134,17 @@ type Config struct {
 type Client struct {
 	cfg        Config
 	httpClient *http.Client
+	// attrs describe the provider and request on every span and metric.
+	attrs    []attribute.KeyValue
+	duration metric.Float64Histogram
+	tokens   metric.Int64Histogram
 }
+
+// Bucket boundaries the GenAI conventions recommend for the client metrics.
+var (
+	durationBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
+	tokenBuckets    = []float64{1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864}
+)
 
 // NewClient returns a client for the configured provider.
 func NewClient(cfg Config) *Client {
@@ -133,7 +155,64 @@ func NewClient(cfg Config) *Client {
 	if cfg.MaxTokens == 0 {
 		cfg.MaxTokens = 800
 	}
-	return &Client{cfg: cfg, httpClient: &http.Client{Timeout: cfg.Timeout}}
+	c := &Client{cfg: cfg, httpClient: &http.Client{Timeout: cfg.Timeout}}
+	provider, host, port := describeProvider(cfg.BaseURL)
+	c.attrs = []attribute.KeyValue{
+		telemetry.OperationName.String(telemetry.OperationChat),
+		telemetry.ProviderName.String(provider),
+		telemetry.RequestModel.String(cfg.Model),
+		semconv.ServerAddress(host),
+		semconv.ServerPort(port),
+	}
+
+	meter := telemetry.Meter()
+	var err error
+	if c.duration, err = meter.Float64Histogram("gen_ai.client.operation.duration",
+		metric.WithUnit("s"), metric.WithDescription("GenAI operation duration."),
+		metric.WithExplicitBucketBoundaries(durationBuckets...)); err != nil {
+		slog.Warn("llm duration metric disabled", "error", err)
+		c.duration = metricnoop.Float64Histogram{}
+	}
+	if c.tokens, err = meter.Int64Histogram("gen_ai.client.token.usage",
+		metric.WithUnit("{token}"), metric.WithDescription("Number of input and output tokens used."),
+		metric.WithExplicitBucketBoundaries(tokenBuckets...)); err != nil {
+		slog.Warn("llm token metric disabled", "error", err)
+		c.tokens = metricnoop.Int64Histogram{}
+	}
+	return c
+}
+
+// describeProvider names the provider for gen_ai.provider.name and splits the
+// base URL into server.address and server.port. A host outside the known list
+// is named by itself, which the conventions allow for custom providers.
+func describeProvider(baseURL string) (provider, host string, port int) {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" {
+		return "unknown", "", 0
+	}
+	host = u.Hostname()
+	port, err = strconv.Atoi(u.Port())
+	if err != nil {
+		port = 443
+		if u.Scheme == "http" {
+			port = 80
+		}
+	}
+	switch {
+	case host == "generativelanguage.googleapis.com":
+		provider = "gcp.gemini"
+	case host == "api.openai.com":
+		provider = "openai"
+	case host == "api.groq.com":
+		provider = "groq"
+	case host == "openrouter.ai":
+		provider = "openrouter"
+	case port == 11434:
+		provider = "ollama"
+	default:
+		provider = host
+	}
+	return provider, host, port
 }
 
 // Model returns the configured model name, recorded in the audit log.
@@ -184,8 +263,73 @@ type chatResponse struct {
 // thinkBlock matches reasoning some local models inline in their content.
 var thinkBlock = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
+// statusError is a reply with a status other than 200 or 429.
+type statusError struct {
+	code    int
+	message string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("llm: HTTP %d: %s", e.code, e.message)
+}
+
+// errorType classifies a failed call for the error.type attribute. It never
+// uses the error text, which can quote the provider's reply.
+func errorType(err error) string {
+	var status *statusError
+	var netErr net.Error
+	switch {
+	case errors.Is(err, ErrRateLimited):
+		return strconv.Itoa(http.StatusTooManyRequests)
+	case errors.As(err, &status):
+		return strconv.Itoa(status.code)
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	default:
+		return "_OTHER"
+	}
+}
+
 // Complete sends the conversation and tool definitions and returns the reply.
+// Each call is a "chat {model}" span with token usage and finish reason, and
+// feeds the GenAI duration and token metrics. Message text is not recorded.
 func (c *Client) Complete(ctx context.Context, messages []Message, tools []Tool) (Completion, error) {
+	ctx, span := telemetry.Tracer().Start(ctx, telemetry.OperationChat+" "+c.cfg.Model,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(c.attrs...),
+		trace.WithAttributes(
+			telemetry.RequestTemperature.Float64(c.cfg.Temperature),
+			telemetry.RequestMaxTokens.Int(c.cfg.MaxTokens),
+		))
+	defer span.End()
+	started := time.Now()
+
+	completion, err := c.complete(ctx, messages, tools)
+
+	elapsed := time.Since(started).Seconds()
+	if err != nil {
+		kind := errorType(err)
+		span.SetAttributes(semconv.ErrorTypeKey.String(kind))
+		span.SetStatus(codes.Error, kind)
+		c.duration.Record(ctx, elapsed, metric.WithAttributes(c.attrs...), metric.WithAttributes(semconv.ErrorTypeKey.String(kind)))
+		return completion, err
+	}
+	span.SetAttributes(
+		telemetry.UsageInputTokens.Int(completion.Usage.InputTokens),
+		telemetry.UsageOutputTokens.Int(completion.Usage.OutputTokens),
+	)
+	if completion.FinishReason != "" {
+		span.SetAttributes(telemetry.ResponseFinishReasons.StringSlice([]string{completion.FinishReason}))
+	}
+	c.duration.Record(ctx, elapsed, metric.WithAttributes(c.attrs...))
+	c.tokens.Record(ctx, int64(completion.Usage.InputTokens), metric.WithAttributes(c.attrs...), metric.WithAttributes(telemetry.TokenType.String("input")))
+	c.tokens.Record(ctx, int64(completion.Usage.OutputTokens), metric.WithAttributes(c.attrs...), metric.WithAttributes(telemetry.TokenType.String("output")))
+	return completion, nil
+}
+
+func (c *Client) complete(ctx context.Context, messages []Message, tools []Tool) (Completion, error) {
 	body, err := json.Marshal(chatRequest{
 		Model:           c.cfg.Model,
 		Messages:        messages,
@@ -221,7 +365,7 @@ func (c *Client) Complete(ctx context.Context, messages []Message, tools []Tool)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return Completion{}, fmt.Errorf("llm: HTTP %d: %s", resp.StatusCode, errorMessage(raw, resp.StatusCode))
+		return Completion{}, &statusError{code: resp.StatusCode, message: errorMessage(raw, resp.StatusCode)}
 	}
 	var parsed chatResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {

@@ -40,6 +40,12 @@ as $$
   where s.id = seed_id and s.embedding is not null;
 $$;
 
+-- match_movies takes a query vector, which clients can no longer read, so they
+-- lose it too. The deployed backend calls it as service_role until the release
+-- that moves it to match_movies_for_user.
+revoke execute on function public.match_movies(vector, integer) from public, anon, authenticated;
+grant execute on function public.match_movies(vector, integer) to service_role;
+
 revoke execute on function public.similar_titles(uuid, integer) from public;
 grant execute on function public.similar_titles(uuid, integer) to anon, authenticated, service_role;
 

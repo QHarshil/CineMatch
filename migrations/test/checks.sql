@@ -223,3 +223,15 @@ begin
 end $$;
 
 reset role;
+
+-- Clients cannot run match_movies; the deployed backend still can.
+do $$
+begin
+  if has_function_privilege('anon', 'public.match_movies(vector, integer)', 'execute')
+     or has_function_privilege('authenticated', 'public.match_movies(vector, integer)', 'execute') then
+    raise exception 'a client role can execute match_movies';
+  end if;
+  if not has_function_privilege('service_role', 'public.match_movies(vector, integer)', 'execute') then
+    raise exception 'service_role cannot execute match_movies';
+  end if;
+end $$;

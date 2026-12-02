@@ -5,8 +5,8 @@ name: Refresh catalog
 # weekly-maintenance.yml. Needs the repo
 # secrets TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL, and
 # SUPABASE_SECRET_KEY. The Gemini key comes from a project with no billing
-# account, so a run past the free quota saves titles without vectors and
-# costs nothing.
+# account, so a run past the free quota saves titles without vectors for
+# go run . --reembed to fill in, and costs nothing.
 
 on:
   schedule:

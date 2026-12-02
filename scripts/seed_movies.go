@@ -1,28 +1,32 @@
 // seed_movies populates the Supabase movies catalog with TMDB data and Gemini
 // embeddings. It seeds movies and/or TV shows, restricted to a set of original
 // languages, in popularity order (initial seed) or by most recent release (the
-// freshness cron).
+// freshness cron). With --reembed it re-embeds the existing catalog in place
+// instead.
 //
 // Usage:
 //
 //	go run . [--dry-run] [--media movie|tv|both] [--mode popular|recent] [--count N] [--languages en,ko]
+//	go run . --reembed [--dry-run]
 //
 // Examples:
 //
 //	go run . --media both --count 700                       # initial catalog (en, ko)
 //	go run . --media both --mode recent --count 100         # monthly refresh
 //	go run . --media both --languages en                    # English only
+//	go run . --reembed --dry-run                            # count rows not yet on EMBED_MODEL
 //
-// Required env vars: TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL,
-// SUPABASE_SECRET_KEY. EMBED_MODEL defaults to gemini-embedding-001. Reads
-// ../.env relative to the scripts/ directory, then falls back to process
-// environment.
+// Required env vars: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY, and
+// TMDB_READ_ACCESS_TOKEN except with --reembed. EMBED_MODEL defaults to
+// gemini-embedding-001. Reads ../.env relative to the scripts/ directory, then
+// falls back to process environment.
 package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -115,11 +119,12 @@ type embeddedMovieRow struct {
 }
 
 func main() {
-	dryRun := flag.Bool("dry-run", false, "fetch and embed without writing to the database")
+	dryRun := flag.Bool("dry-run", false, "fetch and embed without writing to the database; with --reembed, count rows and embed nothing")
 	media := flag.String("media", "movie", "which catalog to seed: movie | tv | both")
 	mode := flag.String("mode", "popular", "ordering: popular (most popular) | recent (newest releases)")
 	count := flag.Int("count", 500, "number of titles to fetch per media type (split across languages)")
 	languages := flag.String("languages", "en,ko", "comma-separated TMDB original-language codes to include")
+	reembed := flag.Bool("reembed", false, "re-embed every catalog row not yet embedded with EMBED_MODEL, in place; safe to stop and rerun")
 	flag.Parse()
 
 	mediaTypes, err := parseMediaTypes(*media)
@@ -150,18 +155,36 @@ func main() {
 	if cfg.embedModel == "" {
 		cfg.embedModel = defaultEmbeddingModel
 	}
-	if cfg.tmdbToken == "" || cfg.geminiKey == "" || cfg.supabaseURL == "" || cfg.supabaseKey == "" {
-		slog.Error("missing required env vars",
-			"required", "TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY")
+	required := "GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY"
+	missing := cfg.geminiKey == "" || cfg.supabaseURL == "" || cfg.supabaseKey == ""
+	if !*reembed {
+		required = "TMDB_READ_ACCESS_TOKEN, " + required
+		missing = missing || cfg.tmdbToken == ""
+	}
+	if missing {
+		slog.Error("missing required env vars", "required", required)
 		os.Exit(1)
 	}
 
-	// Ctrl-C stops embedding; the titles embedded so far are still saved.
+	// Ctrl-C stops embedding. A seed still saves what it embedded, and a
+	// re-embed has already saved each row as its batch returned.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	embedder := newDocumentEmbedder(client, cfg.geminiKey, cfg.embedModel)
+
+	if *reembed {
+		catalog := &catalogClient{client: client, baseURL: cfg.supabaseURL, key: cfg.supabaseKey}
+		if err := reembedCatalog(ctx, catalog, embedder, cfg.embedModel, *dryRun); err != nil {
+			slog.Error("re-embed stopped", "error", err)
+			if errors.Is(err, errRateLimited) {
+				slog.Info("the free tier's daily quota resets at midnight Pacific; run --reembed again to continue")
+			}
+			os.Exit(1)
+		}
+		return
+	}
 
 	slog.Info("fetching TMDB genre lists")
 	genreMap, err := fetchGenreMap(client, cfg.tmdbToken, mediaTypes)
@@ -192,7 +215,7 @@ func main() {
 		"batches", len(splitBatches(texts)), "batch_interval", batchInterval)
 	vectors, embedErr := embedder.embedDocuments(ctx, texts)
 	if embedErr != nil {
-		// The rest are saved without vectors; a later run embeds them.
+		// The rest are saved without vectors; --reembed fills them in.
 		slog.Warn("embedding stopped early", "error", embedErr, "embedded", len(vectors), "not_embedded", len(items)-len(vectors))
 	}
 	embedded, unembedded := catalogRows(items, vectors, genreMap, cfg.embedModel)
@@ -215,7 +238,7 @@ func main() {
 	}
 	slog.Info("seed complete", "upserted", upserted)
 	if len(unembedded) > 0 {
-		slog.Warn("some titles were saved without embeddings; seed them again once the quota resets", "count", len(unembedded))
+		slog.Warn("some titles were saved without embeddings; run go run . --reembed once the quota resets", "count", len(unembedded))
 	}
 }
 

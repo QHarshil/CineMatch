@@ -97,7 +97,7 @@ You need Go 1.27+, Node 24+, Python 3.13+, a Supabase project, a TMDB read token
 
 1. Apply `migrations/` to Supabase in order.
 2. `cp .env.example .env` and fill in the keys. `JWT_SECRET` is the project's legacy JWT secret (Supabase settings, JWT Keys); the API verifies tokens with the project's JWKS and uses the secret for older HS256 tokens and as the IP hash key. `LLM_*` already point at Ollama.
-3. Seed the catalog: `cd scripts && go run . --media both --count 700`. The free tier embeds about 1,000 titles a day, so the seed saves the rest without vectors.
+3. Seed the catalog: `cd scripts && go run . --media both --count 700`. The free tier embeds about 1,000 titles a day, so the seed saves the rest without vectors; run `go run . --reembed` the next day to fill them in.
 4. Start each service in its own terminal:
 
 ```bash

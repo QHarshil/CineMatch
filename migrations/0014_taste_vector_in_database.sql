@@ -8,6 +8,9 @@
 -- and each older one 0.92 times the next, averaged, then L2-normalized.
 -- Removes the stored vector when nothing usable is left, which returns the
 -- user to the cold-start path. Returns whether a vector is stored.
+-- Two quick likes run two refreshes. Without a lock, the one that read first
+-- could write last and drop the newer like from the vector. Under the lock the
+-- later refresh reads after the earlier one commits.
 create or replace function public.refresh_user_embedding(p_user_id uuid)
 returns boolean
 language plpgsql
@@ -17,6 +20,8 @@ as $$
 declare
   taste vector;
 begin
+  perform pg_advisory_xact_lock(hashtextextended('taste-vector:' || p_user_id::text, 0));
+
   with recent as (
     select i.movie_id, i.created_at
     from public.interactions i

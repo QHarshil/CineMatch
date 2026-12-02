@@ -13,6 +13,6 @@ gcloud run deploy cinematch-ranker \
   --memory 512Mi \
   --cpu 1 \
   --min-instances 0 \
-  --max-instances 2 \
+  --max-instances 1 \
   --timeout 30 \
   --set-env-vars APP_ENV=production

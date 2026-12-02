@@ -93,6 +93,6 @@ gcloud run deploy cinematch-backend \
   --memory 256Mi \
   --cpu 1 \
   --min-instances 0 \
-  --max-instances 3 \
+  --max-instances 1 \
   --timeout 120 \
   --env-vars-file "$ENV_FILE"

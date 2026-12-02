@@ -6,7 +6,7 @@ separate namespaces, so only CineMatch rows with ``media_type = 'movie'`` may
 join; a TV id that equals a movie id is a different title.
 
 Run ``python -m cinematch_research.data.catalog`` after the MovieLens ingest.
-It reads Supabase (``movies`` only, a few columns, no writes), writes the
+It reads Supabase (``movies`` only, named columns, no writes), writes the
 mapping parquet under the data directory and the committed overlap summary
 ``results/catalog_overlap.json``.
 """
@@ -24,7 +24,18 @@ import pandas as pd
 
 from cinematch_research import paths
 
-CINEMATCH_COLUMNS = ("id", "tmdb_id", "media_type", "title", "release_year", "genres")
+# Named columns only: the read never asks for embeddings or anything it does
+# not use. original_language and runtime feed the clarify episode export.
+CINEMATCH_COLUMNS = (
+    "id",
+    "tmdb_id",
+    "media_type",
+    "title",
+    "release_year",
+    "genres",
+    "original_language",
+    "runtime",
+)
 PAGE_SIZE = 1000
 # Gaps of one year are common (festival versus theatrical release dates).
 YEAR_GAP_TOLERANCE = 1
@@ -121,6 +132,7 @@ def fetch_cinematch_movies(
     movies = pd.DataFrame(movie_rows, columns=list(CINEMATCH_COLUMNS))
     movies["tmdb_id"] = movies["tmdb_id"].astype("Int64")
     movies["release_year"] = pd.to_numeric(movies["release_year"]).astype("Int64")
+    movies["runtime"] = pd.to_numeric(movies["runtime"]).astype("Int64")
     movies["media_type"] = movies["media_type"].fillna("movie")
     return movies
 

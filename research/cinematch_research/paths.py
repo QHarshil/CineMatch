@@ -41,3 +41,8 @@ def catalog_mapping_path() -> Path:
 def cinematch_movies_path() -> Path:
     """Parquet snapshot of the CineMatch ``movies`` columns this package reads."""
     return data_dir() / "catalog" / "cinematch_movies.parquet"
+
+
+def clarify_episodes_path(universe: str) -> Path:
+    """JSON lines of clarify-simulator episodes for one universe."""
+    return data_dir() / "clarify" / f"episodes-{universe}.jsonl"

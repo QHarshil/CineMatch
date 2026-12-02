@@ -24,7 +24,7 @@ Downloads and derived files go under `$CINEMATCH_RESEARCH_DATA`, which defaults 
 
 The download lands in an otherwise empty `raw/ml-32m/` directory. The archive must match the published md5, and every member path is checked before extraction. Nothing from it is executed.
 
-The catalog step reads `SUPABASE_URL` and `SUPABASE_SECRET_KEY` from the environment, falling back to `--env-file` (default: the repo root `.env`). It selects six columns of `movies` and never writes. `--use-snapshot` reuses the last fetch.
+The catalog step reads `SUPABASE_URL` and `SUPABASE_SECRET_KEY` from the environment, falling back to `--env-file` (default: the repo root `.env`). It selects eight named columns of `movies` (id, TMDB id, media type, title, release year, genres, original language and runtime) and never writes. `--use-snapshot` reuses the last fetch.
 
 Mapping rules:
 - Join on TMDB id, for `media_type = 'movie'` rows only. TMDB numbers movies and TV separately, and 313 CineMatch TV ids collide with a MovieLens movie id.
@@ -154,6 +154,23 @@ Reading the tables:
 - Every λ is inside its grid. On ucm, validation NDCG@10 moves by less than 0.001 between λ = 1 and λ = 250. The median ucm title has about 2,700 positives on the Gram diagonal, so a small penalty barely changes the solve, and the ucm picks (50 for EASE, 2 for top-20) are weakly identified. Against the old λ = 100, main-slice test metrics move by at most 0.001 and top-20 onboarding NDCG@10 drops from 0.369 to 0.365, inside both intervals.
 - On u20k, EASE peaks at λ = 1,000 and top-20 at 100, as before. u20k-masked EASE now peaks at 16,000, past the old cap of 2,000. Its main-slice NDCG@10 rises from 0.102 to 0.104, while coverage@10 falls from 0.111 to 0.079 and the popularity percentile rises from 96.8 to 98.0. A large λ pulls EASE towards raw co-occurrence counts, which favour popular titles.
 - Masking raises popularity's onboarding Recall@10 (ucm 0.291 to 0.330, u20k 0.290 to 0.331) while it lowers main Recall@10 (ucm 0.214 to 0.154). It is not a leak. Both variants score the same onboarding users with the same seeds, targets and exclusions; only the popularity list changes. Unmasked, three of the ucm top 10 are 2021 and 2022 releases (Dune, Spider-Man: No Way Home, Everything Everywhere All at Once). Masking hides their positives, so Pulp Fiction and two Lord of the Rings films take those slots. Onboarding users are new MovieLens accounts rating older favourites: 5.2% of their ucm targets are 2021+ releases, against 25.7% for main users (4.0% and 17.1% on u20k). Last year's most-liked titles are a poor prior for them, and masking removes the recent ones.
+
+## Clarify episodes
+
+```sh
+.venv/bin/python -m cinematch_research.export.clarify_episodes
+cd ../backend
+go run ./cmd/clarifysim -episodes "$CINEMATCH_RESEARCH_DATA/clarify/episodes-ucm.jsonl" -policy uniform
+```
+
+With `CINEMATCH_RESEARCH_DATA` set, the export writes the episodes the Go clarify simulator (`backend/cmd/clarifysim`) replays, one JSON line per ucm `main` test user, to `$CINEMATCH_RESEARCH_DATA/clarify/episodes-ucm.jsonl`. The file is derived from MovieLens ratings and is never committed. On the current split it holds 4,126 episodes, and the target is among the candidates for 3,377 of them (82%).
+
+- `episode`: `ucm-<userId>`.
+- `target`: the first title the user liked in the test window, ties broken by movieId.
+- `candidates`: the 200 titles full EASE ranks highest from the user's history before 2023, best first, after removing every title they rated before the cutoff. Users who rated more than 356 of the 556 titles get fewer than 200. EASE is refit on all ratings before the test cutoff with the λ the tuning phase picks.
+- Each title has the CineMatch movie UUID, title, media type, stored genre names, release year, original language and runtime, read from the catalog snapshot. Missing values are null, which the simulator reads as unknown. `similarity` is left out because there is no search query.
+
+The simulator rejects unknown fields, so the export writes exactly the fields of its `episodeTitle`. It reads `original_language` and `runtime` from the snapshot, so the catalog step must have run with the current column list.
 
 ## License
 

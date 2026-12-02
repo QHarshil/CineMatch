@@ -144,12 +144,26 @@ def test_fetch_pages_until_a_short_page():
             "title": f"Title {index}",
             "release_year": 2000,
             "genres": ["Drama"],
+            "original_language": "en",
+            "runtime": None if index == 3 else 100 + index,
         }
         for index in range(5)
     ]
     offsets = []
 
     def serve_page(request: httpx.Request) -> httpx.Response:
+        # A read of named columns only: no wildcard, no write.
+        assert request.method == "GET"
+        assert request.url.params["select"].split(",") == [
+            "id",
+            "tmdb_id",
+            "media_type",
+            "title",
+            "release_year",
+            "genres",
+            "original_language",
+            "runtime",
+        ]
         assert request.headers["apikey"] == "test-key"
         assert request.url.path == "/rest/v1/movies"
         offset = int(request.url.params["offset"])
@@ -166,6 +180,9 @@ def test_fetch_pages_until_a_short_page():
     assert offsets == [0, 2, 4]
     assert movies["id"].tolist() == [f"cm-{index}" for index in range(5)]
     assert str(movies["tmdb_id"].dtype) == "Int64"
+    assert str(movies["runtime"].dtype) == "Int64"
+    assert movies["runtime"].isna().tolist() == [False, False, False, True, False]
+    assert movies["original_language"].tolist() == ["en"] * 5
 
 
 def test_fetch_error_does_not_echo_the_key():

@@ -9,6 +9,9 @@ workers_dev = true
 [vars]
 BACKEND_URL = "https://backend.invalid"
 ALLOWED_ORIGINS = "http://localhost:3000"
+# Requests forwarded to Cloud Run per UTC day, across all locations. Keeps
+# Cloud Run inside its free CPU allowance however many IPs send traffic.
+ORIGIN_DAILY_BUDGET = "8000"
 
 # Service-account key JSON for minting Cloud Run ID tokens.
 [secrets]
@@ -41,3 +44,12 @@ simple = { limit = 30, period = 60 }
 name = "RATE_LIMIT_DEFAULT"
 namespace_id = "7105"
 simple = { limit = 60, period = 60 }
+
+# One SQLite-backed object per UTC day holds the global origin budget.
+[[durable_objects.bindings]]
+name = "ORIGIN_BUDGET"
+class_name = "OriginBudget"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OriginBudget"]

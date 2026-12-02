@@ -1,3 +1,4 @@
+import { reserveOriginRequest, secondsUntilUtcMidnight } from "./budget";
 import {
   EDGE_CACHE_HEADER,
   ResponseLru,
@@ -27,6 +28,8 @@ const RATE_LIMITERS = {
 const responseLru = new ResponseLru(500, 8 * 1024 * 1024);
 
 const BODY_TOO_LARGE = Symbol("body too large");
+
+export { OriginBudget } from "./budget";
 
 interface EdgeRequest {
   request: Request;
@@ -66,6 +69,8 @@ export default {
     if (route.cache && request.method === "GET" && !carriesCredentials(request.headers)) {
       return serveCacheable(edge, route.cache, ctx);
     }
+    const refusal = await spendOriginBudget(edge);
+    if (refusal) return refusal;
     const upstream = await fetchOrigin(edge, route.path + url.search, body);
     return upstream ?? edgeError(request, allowedOrigins, 502, "service unavailable");
   },
@@ -94,6 +99,8 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
     }
   }
 
+  const refusal = await spendOriginBudget(edge);
+  if (refusal) return refusal;
   // Forwarding the normalized query keeps the cached body identical to what
   // the origin returns for every URL that maps to this key.
   const upstream = await fetchOrigin(edge, route.path + search, null);
@@ -131,6 +138,25 @@ function cacheHit(
   applyEdgeCors(headers, requestOrigin, allowedOrigins);
   headers.set(EDGE_CACHE_HEADER, "HIT");
   return new Response(body, { status, headers });
+}
+
+/**
+ * Counts this forward against the global daily budget, so a few IPs cannot
+ * push Cloud Run past its free tier. Returns the response to send instead
+ * when the budget is spent (503) or the counter is unreachable (502).
+ */
+async function spendOriginBudget(edge: EdgeRequest): Promise<Response | null> {
+  const { request, route, allowedOrigins, env } = edge;
+  const now = Date.now();
+  try {
+    if (await reserveOriginRequest(env, now)) return null;
+  } catch (error) {
+    console.error("origin budget check failed", { path: route.path, error: errorMessage(error) });
+    return edgeError(request, allowedOrigins, 502, "service unavailable");
+  }
+  return edgeError(request, allowedOrigins, 503, "daily capacity reached, try again after 00:00 UTC", {
+    "Retry-After": String(secondsUntilUtcMidnight(now)),
+  });
 }
 
 /**

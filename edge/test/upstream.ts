@@ -95,7 +95,7 @@ export function mockUpstream(options: UpstreamOptions = {}): UpstreamMock {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     if (request.url === TOKEN_ENDPOINT) {
-      const form = new URLSearchParams(await request.clone().text());
+      const form = new URLSearchParams(new TextDecoder().decode(await request.clone().arrayBuffer()));
       const assertion = decodeJwt(form.get("assertion") ?? "");
       mock.assertions.push(assertion);
       const override = await options.token?.(request);

@@ -15,7 +15,8 @@ Worker (cinematch-edge)
   4. rate limit, IPv4 or IPv6 /64  429, Retry-After: 60
   5. body cap, 10 KB .............. 413, checked on Content-Length and while streaming
   6. public GET cache ............. HIT from the isolate LRU, then the Cache API
-  7. Google ID token, forward ..... 502 if the token endpoint or Cloud Run is unreachable
+  7. global daily origin budget ... 503 until 00:00 UTC once spent
+  8. Google ID token, forward ..... 502 if the token endpoint or Cloud Run is unreachable
   |
   |  X-Serverless-Authorization: Bearer <ID token for the service account>
   |  Authorization / X-Authorization: <Supabase JWT, untouched>
@@ -24,7 +25,7 @@ Worker (cinematch-edge)
 Cloud Run: BACKEND_URL
 ```
 
-Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, cache hits) carries CORS headers for allowed origins.
+Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes reach step 7. Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, 503, cache hits) carries CORS headers for allowed origins.
 
 ## Routes
 
@@ -68,6 +69,12 @@ Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/movies/{id}/ratings`, 
 - **CORS on hits.** Stored copies drop `Access-Control-*` and `Vary`, and the Worker rebuilds them for each requesting origin.
 - `x-edge-cache: HIT` or `MISS` marks every cacheable request.
 
+## Origin budget
+
+The rate limits are per IP and per Cloudflare location, so enough IPs could still send more than Cloud Run's free CPU allowance (about 6,000 vCPU-seconds a day) can serve. `ORIGIN_DAILY_BUDGET` (default 8000) caps the requests forwarded to Cloud Run per UTC day across every location and IP. Cache hits, preflights and edge errors do not count.
+
+The count lives in a SQLite-backed Durable Object, one instance per UTC date (`getByName("2026-12-02")`), so every location shares it and it resets at midnight UTC without cleanup code. The object is created with `locationHint: "enam"`, near Cloud Run in us-central1, instead of near whoever sends the day's first miss. Each forward costs one RPC that counts and checks in a single SQL upsert; once an isolate sees the day spent it answers 503 without asking again. Past the budget the Worker returns 503 with `Retry-After` set to the seconds left until 00:00 UTC and `{"error":"daily capacity reached, try again after 00:00 UTC"}`. If the counter cannot be reached the Worker fails closed with 502. `ORIGIN_DAILY_BUDGET=0` refuses every forward.
+
 ## Origin auth
 
 `GCP_SA_KEY` holds the JSON key of a service account with `roles/run.invoker` on the backend Cloud Run service. The Worker signs an RS256 JWT with WebCrypto (`iss` and `sub` the service-account email, `aud` `https://oauth2.googleapis.com/token`, `target_audience` the origin of `BACKEND_URL`), exchanges it with the `urn:ietf:params:oauth:grant-type:jwt-bearer` grant for an `id_token`, and caches that until 5 minutes before its `exp`. The key is imported once per isolate. Cloud Run checks `X-Serverless-Authorization` and strips its signature before the request reaches Go, which reads the Supabase JWT from `Authorization` or the `X-Authorization` copy the frontend also sends. Any client-sent `X-Serverless-Authorization` or `X-Client-IP` is replaced.
@@ -80,8 +87,10 @@ From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/
 
 - 100,000 requests a day, reset at midnight UTC. Past that the Worker returns error 1027 instead of running.
 - 10 ms CPU per request. Waiting on `fetch()` does not count, and there is no duration limit while the client stays connected, so a 75 s assistant stream costs only the CPU spent proxying it.
-- 50 subrequests per request. The Worker makes at most two: the token exchange and the origin call.
+- 50 subrequests per request. The Worker makes at most three outbound calls: the budget counter, the token exchange and the origin.
 - 128 MB memory per isolate, which bounds the LRU.
+
+From [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), the Free plan includes SQLite-backed Durable Objects only, with 100,000 requests, 13,000 GB-s of duration, 5 million rows read and 100,000 rows written a day, and 5 GB stored in total. Past a limit, operations fail with an error; the limits reset at 00:00 UTC. The budget uses one request, one row read and at most one row written per forward, and Worker requests are capped at 100,000 a day, so it stays inside all of them.
 
 ## Configuration
 
@@ -89,6 +98,7 @@ From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/
 |---|---|---|
 | `BACKEND_URL` | var | `run.app` URL of the main Cloud Run service |
 | `ALLOWED_ORIGINS` | var | comma-separated site origins, as in the Go backend; `http://localhost:3000` when empty |
+| `ORIGIN_DAILY_BUDGET` | var | requests forwarded to Cloud Run per UTC day; `8000` |
 | `GCP_SA_KEY` | secret | service-account key JSON |
 
 `wrangler.toml` holds `.invalid` placeholders, so a deploy that omits the real values fails closed with 502. The five `namespace_id` values must be unique within the Cloudflare account.
@@ -114,4 +124,4 @@ npx wrangler deploy \
   --var ALLOWED_ORIGINS:https://<site origin>
 ```
 
-Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.
+The first deploy applies the `v1` migration that creates the `OriginBudget` Durable Object class. Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.

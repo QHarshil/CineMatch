@@ -11,12 +11,20 @@ export async function loadWorker(): Promise<EdgeWorker> {
   return (await import("../src/index")).default;
 }
 
+// A real Durable Object is invalidated when loadWorker reloads the module it
+// is defined in, so only budget.test.ts uses one. Everything else gets a
+// counter that always has budget left.
+const unlimitedBudget = {
+  getByName: () => ({ reserve: async () => true }),
+} as unknown as Env["ORIGIN_BUDGET"];
+
 export function testEnv(serviceAccount: ServiceAccount, overrides: Partial<Env> = {}): Env {
   return {
     ...env,
     BACKEND_URL,
     ALLOWED_ORIGINS: `${SITE_ORIGIN}, http://localhost:3000/`,
     GCP_SA_KEY: serviceAccount.json,
+    ORIGIN_BUDGET: unlimitedBudget,
     ...overrides,
   };
 }

@@ -35,7 +35,7 @@ describe("fetchOriginIdToken", () => {
     expect(request.url).toBe(TOKEN_ENDPOINT);
     expect(request.method).toBe("POST");
     expect(request.headers.get("Content-Type")).toBe("application/x-www-form-urlencoded");
-    const form = new URLSearchParams(await request.text());
+    const form = new URLSearchParams(new TextDecoder().decode(await request.arrayBuffer()));
     expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:jwt-bearer");
 
     const assertion = upstream.assertions[0];

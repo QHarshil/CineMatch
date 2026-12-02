@@ -172,6 +172,19 @@ cd ../research
 - **Sensitivity:** the simulated person's answers are optimistic, since a right answer can never lose a hit. Log at `-wrong-answer` 0, 0.2 and 0.4 and train on each; each log gets its own weights folder and results file.
 - **Oracle check:** the simulator also logs every action's outcome. Its exact policy value sits next to each estimate to show whether the estimators are right. It is never used to fit or select.
 
+Results on the ucm test users (4,126 episodes, 3,970 decided, 798 held out), as the trained policy's doubly robust gain over `clarify-v0` with a paired 95% interval:
+
+| Wrong answers | λ 0.05 | λ 0.1 | λ 0.2 |
+|---|---|---|---|
+| 0% | +0.131 [+0.072, +0.191] | +0.103 [+0.041, +0.164] | +0.048 [−0.011, +0.108] |
+| 20% (default) | +0.088 [+0.026, +0.149] | +0.060 [−0.003, +0.121] | −0.018 [−0.064, +0.027] |
+| 40% | +0.042 [−0.020, +0.102] | −0.003 [−0.056, +0.052] | +0.005 [−0.024, +0.032] |
+
+- The trained policy shows the slate 70 to 90% of the time. Part of the slate's edge is mechanical: a missed slate is followed by six more titles, so the person sees up to ten.
+- The doubly robust estimates sit within 0.03 of the oracle value in every run.
+- At the default setting (20% wrong answers, λ 0.1) the interval includes 0, so `clarify-v0` stays the shipped policy. Production keeps the policy in shadow to log real decisions.
+- The temperature ends at the top of its grid in most runs. Above about 100 the softmax is effectively greedy, so a larger grid would not change the policy.
+
 Features the simulator cannot produce (search similarity, turn index, known preferences) are constant zero in the log, so they get weight zero. Weights land in `$CINEMATCH_RESEARCH_DATA/clarify/` and the estimates in `results/clarify-policy-<date>.json`. The fixtures in `tests/fixtures/clarify/` are clarifysim output over synthetic episodes, and the tests check the Python probabilities against the ones Go logged.
 
 ## License

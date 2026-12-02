@@ -127,7 +127,7 @@ func main() {
 
 	bootTime := time.Now()
 
-	r.Get("/health", handlers.Health(supabase, bootTime))
+	r.Get("/health", handlers.Health(bootTime))
 
 	// Public endpoints: no auth required.
 	r.Get("/movies", handlers.ListMovies(supabase, popularCache))

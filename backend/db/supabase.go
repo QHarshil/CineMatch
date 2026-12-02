@@ -33,34 +33,6 @@ func NewSupabaseClient(baseURL, serviceKey string) *SupabaseClient {
 	}
 }
 
-// Ping verifies connectivity to the Supabase REST API.
-// Used by the /health endpoint to surface database reachability.
-func (c *SupabaseClient) Ping() error {
-	req, err := http.NewRequestWithContext(
-		context.Background(),
-		http.MethodGet,
-		c.baseURL+"/rest/v1/",
-		nil,
-	)
-	if err != nil {
-		return fmt.Errorf("building supabase ping request: %w", err)
-	}
-	c.injectAuthHeaders(req)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("supabase ping failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	// Treat any 4xx/5xx as a failure; a 401 means the service key is wrong,
-	// which is just as broken as a 500 from the database's perspective.
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("supabase returned %d", resp.StatusCode)
-	}
-	return nil
-}
-
 // CallRPC invokes a Supabase Postgres function via the RPC endpoint.
 // payload is JSON-encoded as the request body; dest receives the decoded response.
 func (c *SupabaseClient) CallRPC(ctx context.Context, fn string, payload, dest any) error {

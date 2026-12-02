@@ -258,48 +258,6 @@ func (c *SupabaseClient) UserInteractionStats(ctx context.Context, userID string
 	return UserStats{Total: len(rows), LikeRatio: float64(likes) / float64(len(rows))}, nil
 }
 
-// TableStats holds row counts for monitoring the database size on the free tier.
-type TableStats struct {
-	MovieCount       int `json:"movie_count"`
-	UserCount        int `json:"user_count"`
-	InteractionCount int `json:"interaction_count"`
-}
-
-// GetTableStats returns row counts for core tables.
-// Used by the /health endpoint for database size monitoring.
-func (c *SupabaseClient) GetTableStats(ctx context.Context) (TableStats, error) {
-	var stats TableStats
-
-	tables := []struct {
-		name string
-		dest *int
-	}{
-		{"movies", &stats.MovieCount},
-		{"users", &stats.UserCount},
-		{"interactions", &stats.InteractionCount},
-	}
-
-	for _, t := range tables {
-		req, err := http.NewRequestWithContext(ctx, http.MethodHead, c.baseURL+"/rest/v1/"+t.name+"?select=id", nil)
-		if err != nil {
-			return stats, fmt.Errorf("building count request for %s: %w", t.name, err)
-		}
-		c.injectAuthHeaders(req)
-		req.Header.Set("Prefer", "count=exact")
-		req.Header.Set("Range-Unit", "items")
-		req.Header.Set("Range", "0-0")
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return stats, fmt.Errorf("counting %s: %w", t.name, err)
-		}
-		resp.Body.Close()
-		*t.dest = parseContentRangeCount(resp.Header.Get("Content-Range"))
-	}
-
-	return stats, nil
-}
-
 // parseContentRangeCount extracts the total from a Supabase Content-Range header.
 // Format: "0-0/42" where 42 is the total count. Returns 0 if unparseable.
 func parseContentRangeCount(header string) int {

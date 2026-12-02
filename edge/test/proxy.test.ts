@@ -261,6 +261,33 @@ describe("rate limits", () => {
   }, 20_000);
 });
 
+describe("IPv6 rate limiting", () => {
+  it("shares the assistant bucket across 12 addresses in one /64", async () => {
+    mockUpstream();
+    const worker = await loadWorker();
+    const environment = testEnv(serviceAccount);
+    const network = `2001:db8:${Math.floor(Math.random() * 0xffff).toString(16)}:7`;
+    const postFrom = (ip: string) =>
+      send(
+        worker,
+        environment,
+        apiRequest("/assistant", { method: "POST", body: "{}", headers: { "CF-Connecting-IP": ip } }),
+      );
+
+    await startOfRateWindow();
+    const statuses: number[] = [];
+    for (let host = 1; host <= 12; host++) {
+      const response = await postFrom(`${network}:${host.toString(16)}::${host}`);
+      statuses.push(response.status);
+      await response.arrayBuffer();
+    }
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 200, 429, 429, 429, 429, 429, 429]);
+
+    const otherNetwork = await postFrom(`${network.slice(0, -1)}8::1`);
+    expect(otherNetwork.status).toBe(200);
+  }, 20_000);
+});
+
 describe("request body cap", () => {
   it("rejects a declared Content-Length over 10 KB without reading the body", async () => {
     const upstream = mockUpstream();

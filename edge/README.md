@@ -12,7 +12,7 @@ Worker (cinematch-edge)
   1. path allowlist ............... 404 for anything the Go router does not serve
   2. OPTIONS ...................... preflight answered here, same policy as cors.go
   3. method per route ............. 405 with Allow
-  4. rate limit, CF-Connecting-IP . 429, Retry-After: 60
+  4. rate limit, IPv4 or IPv6 /64  429, Retry-After: 60
   5. body cap, 10 KB .............. 413, checked on Content-Length and while streaming
   6. public GET cache ............. HIT from the isolate LRU, then the Cache API
   7. Google ID token, forward ..... 502 if the token endpoint or Cloud Run is unreachable
@@ -46,7 +46,7 @@ Origin responses pass through unchanged, including the `text/event-stream` body 
 
 ## Rate limits
 
-One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per tier, since limit and period are fixed per binding. The key is `<tier>:<CF-Connecting-IP>`.
+One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per tier, since limit and period are fixed per binding. The key is `<tier>:<client>`, where the client is the `CF-Connecting-IP` address for IPv4 and its /64 for IPv6, as in Go's `ipHash`. One subscriber usually holds a whole /64, so per-address keys would let it rotate through unlimited buckets.
 
 | Tier | Requests per 60 s | Matches |
 |---|---|---|

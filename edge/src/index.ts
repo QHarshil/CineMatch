@@ -7,6 +7,7 @@ import {
   restoreOriginHeaders,
   storableHeaders,
 } from "./cache";
+import { rateLimitSubject } from "./clientip";
 import { applyEdgeCors, parseAllowedOrigins, preflightResponse } from "./cors";
 import { fetchOriginIdToken } from "./idtoken";
 import { rateTierFor, resolveRoute, type CachePolicy, type RateTier, type ResolvedRoute } from "./routes";
@@ -52,7 +53,8 @@ export default {
     }
 
     const clientIp = request.headers.get("CF-Connecting-IP");
-    const { success } = await env[RATE_LIMITERS[tier]].limit({ key: `${tier}:${clientIp ?? "unknown"}` });
+    const subject = clientIp ? rateLimitSubject(clientIp) : "unknown";
+    const { success } = await env[RATE_LIMITERS[tier]].limit({ key: `${tier}:${subject}` });
     if (!success) {
       return edgeError(request, allowedOrigins, 429, "rate limit exceeded", { "Retry-After": "60" });
     }

@@ -1,0 +1,54 @@
+{
+  "cinematch_rows": 2060,
+  "cinematch_movies": 1124,
+  "tv_rows_skipped": 936,
+  "tv_rows_sharing_a_movielens_tmdb_id": 313,
+  "cinematch_movies_missing_tmdb_id": 0,
+  "mapped_titles": 556,
+  "unmapped_titles": 568,
+  "movielens_titles": 87585,
+  "movielens_links_missing_tmdb_id": 124,
+  "duplicate_tmdb_ids": 36,
+  "movielens_ids_dropped_as_duplicates": 36,
+  "movielens_ratings_on_mapped_titles": 7282633,
+  "movielens_ratings_total": 32000204,
+  "year_gaps": {
+    "tolerance_years": 1,
+    "count": 0,
+    "examples": []
+  },
+  "titles_by_release_year": {
+    "before 1980": {
+      "mapped": 32,
+      "unmapped": 0
+    },
+    "1980-1999": {
+      "mapped": 99,
+      "unmapped": 1
+    },
+    "2000-2009": {
+      "mapped": 127,
+      "unmapped": 1
+    },
+    "2010-2019": {
+      "mapped": 217,
+      "unmapped": 5
+    },
+    "2020-2022": {
+      "mapped": 58,
+      "unmapped": 1
+    },
+    "2023": {
+      "mapped": 22,
+      "unmapped": 13
+    },
+    "2024 and later": {
+      "mapped": 1,
+      "unmapped": 547
+    },
+    "unknown": {
+      "mapped": 0,
+      "unmapped": 0
+    }
+  }
+}

@@ -29,6 +29,15 @@ ensure_service_accounts() {
   ensure_sa cinematch-edge "CineMatch edge Worker"
 }
 
+# Lets a service account invoke an existing service. Called before
+# revoke_public_access, so the caller keeps access while the new revision
+# builds, and again after deploy for a service that did not exist yet.
+grant_invoker() {
+  gcloud run services describe "$1" --region "$2" >/dev/null 2>&1 || return 0
+  gcloud run services add-iam-policy-binding "$1" --region "$2" \
+    --member "serviceAccount:$3" --role roles/run.invoker >/dev/null
+}
+
 # Removes public invoker bindings from an existing service, so the revision
 # about to be deployed never serves unauthenticated callers.
 revoke_public_access() {

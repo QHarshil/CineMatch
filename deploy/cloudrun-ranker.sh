@@ -11,6 +11,7 @@ REGION="${REGION:-us-central1}"
 source "$REPO_ROOT/deploy/service-accounts.sh"
 ensure_service_accounts
 
+grant_invoker cinematch-ranker "$REGION" "$BACKEND_SA"
 revoke_public_access cinematch-ranker "$REGION"
 gcloud run deploy cinematch-ranker \
   --source "$REPO_ROOT/ranker" \
@@ -25,6 +26,5 @@ gcloud run deploy cinematch-ranker \
   --timeout 30 \
   --set-env-vars APP_ENV=production
 
-gcloud run services add-iam-policy-binding cinematch-ranker --region "$REGION" \
-  --member "serviceAccount:$BACKEND_SA" --role roles/run.invoker >/dev/null
+grant_invoker cinematch-ranker "$REGION" "$BACKEND_SA"
 assert_private cinematch-ranker "$REGION"

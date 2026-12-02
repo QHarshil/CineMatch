@@ -96,6 +96,9 @@ add_optional EMBED_DAILY_LIMIT "$(get EMBED_DAILY_LIMIT)"
 add_optional EMBED_MODEL "$(get EMBED_MODEL)"
 add_optional RANKER_MODEL "$(get RANKER_MODEL)"
 
+# The Worker already sends traffic here, so it is granted before public access
+# is removed and keeps working while the new revision builds.
+grant_invoker cinematch-backend "$REGION" "$EDGE_SA"
 revoke_public_access cinematch-backend "$REGION"
 gcloud run deploy cinematch-backend \
   --source "$REPO_ROOT/backend" \
@@ -110,6 +113,5 @@ gcloud run deploy cinematch-backend \
   --timeout 120 \
   --env-vars-file "$ENV_FILE"
 
-gcloud run services add-iam-policy-binding cinematch-backend --region "$REGION" \
-  --member "serviceAccount:$EDGE_SA" --role roles/run.invoker >/dev/null
+grant_invoker cinematch-backend "$REGION" "$EDGE_SA"
 assert_private cinematch-backend "$REGION"

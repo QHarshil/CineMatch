@@ -1,0 +1,16 @@
+{
+  "version": "clarify-v0",
+  "weights": {
+    "recommend": { "bias": 1.5 },
+    "ask": {
+      "bias": -2.0,
+      "top_gain": 1.5,
+      "log_query_words": -0.6,
+      "constrained_facets": -0.4,
+      "known_preferences": -1.0,
+      "turn_index": -1.0,
+      "similarity_gap": -3.0
+    },
+    "slate": { "bias": -2.5, "top_gain": 1.0, "log_query_words": -0.3, "similarity_gap": -2.0 }
+  }
+}

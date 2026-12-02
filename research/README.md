@@ -151,6 +151,28 @@ Reading the tables:
 - Neither baseline can score a title with no positives before the cutoff, so the cold slice is zero by construction. It is the bar for content-based models.
 - λ sits on the edge of the grid for ucm (100), u20k-masked (2000) and every top-20 run (100).
 
+## Clarify policy
+
+The assistant's clarify policy (`backend/assistant/policy.go`) decides once per run whether to recommend, ask one question, or show a slate. It is trained here from simulated decisions and never from live traffic.
+
+```sh
+cd backend
+go run ./cmd/clarifysim -episodes "$CINEMATCH_RESEARCH_DATA/clarify/episodes-ucm.jsonl" \
+  -policy uniform -out "$CINEMATCH_RESEARCH_DATA/clarify/log-uniform.jsonl"
+cd ../research
+.venv/bin/python -m cinematch_research.clarify.train_policy \
+  --log "$CINEMATCH_RESEARCH_DATA/clarify/log-uniform.jsonl"
+```
+
+- **Logging:** clarifysim draws every eligible action with equal probability and records the propensity.
+- **Split:** episodes go 80/20 by a hash of their id.
+- **Reward model:** ridge per action (alpha 1, bias unpenalized) for the hit and for the extra turn, fit on the training rows where that action was drawn. Reward is `hit - lambda * asked`.
+- **Policy:** the Go softmax over `beta` times the predicted reward, with the 0.05 floor. Its weights are `beta * (w_hit - lambda * w_asked)`, so the file drops into `backend/assistant/clarify_policy.json`. `beta` is chosen from 0.5 to 50 by self-normalized IPS on the training rows.
+- **Evaluation:** on the validation rows, IPS, self-normalized IPS and doubly robust estimates with 1,000-resample intervals, and the doubly robust difference from always-recommend. Baselines are always-recommend, ask whenever eligible, a top-gain threshold picked on the training rows, and the hand-set `clarify-v0`.
+- **Oracle check:** the simulator also logs every action's outcome. Its exact policy value sits next to each estimate to show whether the estimators are right. It is never used to fit or select.
+
+Features the simulator cannot produce (search similarity, turn index, known preferences) are constant zero in the log, so they get weight zero. Weights land in `$CINEMATCH_RESEARCH_DATA/clarify/` and the estimates in `results/clarify-policy-<date>.json`. The fixtures in `tests/fixtures/clarify/` are clarifysim output over synthetic episodes, and the tests check the Python probabilities against the ones Go logged.
+
 ## License
 
 See [NOTICE-MovieLens.md](NOTICE-MovieLens.md). MovieLens data is for non-commercial use only and is never committed.

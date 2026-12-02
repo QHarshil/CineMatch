@@ -19,7 +19,7 @@ type RatingsFetcher interface {
 
 // RatingsCache caches ratings by movie ID. *omdb.Cache satisfies it.
 type RatingsCache interface {
-	Get(id string) (*omdb.Ratings, bool)
+	Get(id string) (ratings *omdb.Ratings, failed, ok bool)
 	Set(id string, ratings *omdb.Ratings)
 	SetFailure(id string)
 }
@@ -37,7 +37,12 @@ func GetMovieRatings(querier DBQuerier, fetcher RatingsFetcher, cache RatingsCac
 			return
 		}
 
-		if cached, ok := cache.Get(id); ok {
+		if cached, failed, ok := cache.Get(id); ok {
+			// A remembered failure stands in for OMDb's answer, so it stays out
+			// of shared caches like the failed response it replays.
+			if failed {
+				middleware.SkipPublicCache(w)
+			}
 			writeJSON(w, http.StatusOK, ratingsOrEmpty(cached))
 			return
 		}

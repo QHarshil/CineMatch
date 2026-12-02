@@ -148,29 +148,33 @@ func TestCache(t *testing.T) {
 	c.now = func() time.Time { return now }
 	ratings := &Ratings{IMDb: ptrFloat(9.0)}
 
-	if _, ok := c.Get("missing"); ok {
+	if _, _, ok := c.Get("missing"); ok {
 		t.Fatal("unknown id should be a miss")
 	}
 
 	c.Set("movie-1", ratings)
 	c.SetFailure("movie-2")
-	if got, ok := c.Get("movie-1"); !ok || got != ratings {
-		t.Fatalf("expected cache hit, got ok=%v value=%+v", ok, got)
+	c.Set("movie-3", nil)
+	if got, failed, ok := c.Get("movie-1"); !ok || failed || got != ratings {
+		t.Fatalf("expected cache hit, got ok=%v failed=%v value=%+v", ok, failed, got)
 	}
-	if got, ok := c.Get("movie-2"); !ok || got != nil {
-		t.Fatalf("failed lookup: ok=%v value=%+v, want a nil hit", ok, got)
+	if got, failed, ok := c.Get("movie-2"); !ok || !failed || got != nil {
+		t.Fatalf("failed lookup: ok=%v failed=%v value=%+v, want a nil failed hit", ok, failed, got)
+	}
+	if got, failed, ok := c.Get("movie-3"); !ok || failed || got != nil {
+		t.Fatalf("OMDb miss: ok=%v failed=%v value=%+v, want a nil hit that is not a failure", ok, failed, got)
 	}
 
 	now = now.Add(2 * time.Minute)
-	if _, ok := c.Get("movie-2"); ok {
+	if _, _, ok := c.Get("movie-2"); ok {
 		t.Fatal("a failed lookup should expire after the failure TTL")
 	}
-	if _, ok := c.Get("movie-1"); !ok {
+	if _, _, ok := c.Get("movie-1"); !ok {
 		t.Fatal("a lookup should outlive the failure TTL")
 	}
 
 	now = now.Add(time.Hour)
-	if _, ok := c.Get("movie-1"); ok {
+	if _, _, ok := c.Get("movie-1"); ok {
 		t.Fatal("entry should expire after the TTL")
 	}
 }

@@ -182,14 +182,15 @@ func TestGetMovieRatingsCachesFailedLookups(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", rec.Code)
 			}
-			if _, cached := cache.Get(validID); cached != tc.wantCached {
+			if _, _, cached := cache.Get(validID); cached != tc.wantCached {
 				t.Errorf("cached = %v, want %v", cached, tc.wantCached)
 			}
 		})
 	}
 }
 
-// A degraded answer must not be cached for a day at the edge.
+// A degraded answer must not be cached for a day at the edge, whether it comes
+// from OMDb or from the in-memory record of a failed lookup.
 func TestGetMovieRatingsCachesOnlyRealAnswers(t *testing.T) {
 	validID := "11111111-1111-1111-1111-111111111111"
 	imdb := 8.1
@@ -213,10 +214,12 @@ func TestGetMovieRatingsCachesOnlyRealAnswers(t *testing.T) {
 			r.Use(middleware.SecurityHeaders())
 			r.With(middleware.PublicCache(time.Hour, 24*time.Hour)).
 				Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, tc.fetcher, omdb.NewCache(time.Hour, time.Minute)))
-			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil))
-			if got := rec.Header().Get("Cache-Control"); got != tc.want {
-				t.Errorf("Cache-Control = %q, want %q", got, tc.want)
+			for _, attempt := range []string{"first view", "repeat view"} {
+				rec := httptest.NewRecorder()
+				r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil))
+				if got := rec.Header().Get("Cache-Control"); got != tc.want {
+					t.Errorf("%s: Cache-Control = %q, want %q", attempt, got, tc.want)
+				}
 			}
 		})
 	}

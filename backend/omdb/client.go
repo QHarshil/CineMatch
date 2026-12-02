@@ -166,6 +166,7 @@ type Cache struct {
 
 type cacheEntry struct {
 	ratings   *Ratings
+	failed    bool
 	expiresAt time.Time
 }
 
@@ -175,31 +176,33 @@ func NewCache(ttl, failureTTL time.Duration) *Cache {
 	return &Cache{ttl: ttl, failureTTL: failureTTL, now: time.Now, entries: make(map[string]cacheEntry)}
 }
 
-// Get returns the cached ratings for id and whether a fresh entry exists.
-func (c *Cache) Get(id string) (*Ratings, bool) {
+// Get returns the cached ratings for id, whether the entry records a failed
+// lookup, and whether a fresh entry exists.
+func (c *Cache) Get(id string) (ratings *Ratings, failed, ok bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	entry, ok := c.entries[id]
-	if !ok || !c.now().Before(entry.expiresAt) {
-		return nil, false
+	entry, found := c.entries[id]
+	if !found || !c.now().Before(entry.expiresAt) {
+		return nil, false, false
 	}
-	return entry.ratings, true
+	return entry.ratings, entry.failed, true
 }
 
 // Set stores ratings for id. A nil ratings value is cached too, so a known
 // OMDb miss is not re-fetched until the TTL elapses.
 func (c *Cache) Set(id string, ratings *Ratings) {
-	c.store(id, ratings, c.ttl)
+	c.store(id, cacheEntry{ratings: ratings}, c.ttl)
 }
 
 // SetFailure records that a lookup for id failed, so the ratings endpoint
 // serves empty ratings without calling OMDb again until failureTTL elapses.
 func (c *Cache) SetFailure(id string) {
-	c.store(id, nil, c.failureTTL)
+	c.store(id, cacheEntry{failed: true}, c.failureTTL)
 }
 
-func (c *Cache) store(id string, ratings *Ratings, ttl time.Duration) {
+func (c *Cache) store(id string, entry cacheEntry, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[id] = cacheEntry{ratings: ratings, expiresAt: c.now().Add(ttl)}
+	entry.expiresAt = c.now().Add(ttl)
+	c.entries[id] = entry
 }

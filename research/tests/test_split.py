@@ -210,6 +210,46 @@ def test_masked_recent_titles_stay_as_cold_targets():
     assert masked.regime()["main_cold_targets"] == 2
 
 
+def ragged_equal(first, second) -> bool:
+    return np.array_equal(first.offsets, second.offsets) and np.array_equal(
+        first.items, second.items
+    )
+
+
+@pytest.mark.parametrize("phase", [TUNING, TEST], ids=lambda phase: phase.name)
+def test_masking_changes_model_inputs_but_not_who_is_scored_or_on_what(phase):
+    # User 500's only positive before the cutoff is on a masked title, so
+    # masked models see no history for them. They still had one, so they
+    # stay in main instead of moving to onboarding with different targets.
+    extra = [(500, 5, 5.0, phase.cutoff - 30 * 86_400)]
+    extra += [(500, movie, 4.0, phase.cutoff + movie) for movie in range(10, 18)]
+    ratings = pd.concat(
+        [random_ratings(seed=9), ratings_frame(extra)], ignore_index=True
+    )
+    movie_ids = np.arange(1, 42, dtype=np.int32)
+    years = years_for(movie_ids, recent={5, 6})
+    plain = build_phase_split(ratings, phase, movie_ids, years, mask_recent=False)
+    masked = build_phase_split(ratings, phase, movie_ids, years, mask_recent=True)
+
+    # Cold targets depend on what models see, so only the cold slice may
+    # differ between the variants.
+    for slice_name in ("main", "onboarding"):
+        first, second = plain.slices[slice_name], masked.slices[slice_name]
+        assert np.array_equal(first.user_ids, second.user_ids), slice_name
+        assert ragged_equal(first.targets, second.targets), slice_name
+        assert ragged_equal(first.exclusions, second.exclusions), slice_name
+    assert ragged_equal(
+        plain.slices["onboarding"].histories, masked.slices["onboarding"].histories
+    )
+
+    main = masked.slices["main"]
+    assert 500 in main.user_ids
+    assert 500 not in masked.slices["onboarding"].user_ids
+    row = int(np.searchsorted(main.user_ids, 500))
+    assert main.histories.row(row).size == 0
+    assert plain.item_ids[plain.slices["main"].histories.row(row)].tolist() == [5]
+
+
 def test_training_matrix_needs_five_positives():
     rows = [(1, movie, 5.0, at("2021-01-01", movie)) for movie in range(1, 6)]
     rows += [(2, movie, 5.0, at("2021-01-01", movie)) for movie in range(1, 5)]

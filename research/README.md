@@ -56,7 +56,7 @@ Universes are rebuilt per phase from counts before that phase's cutoff:
 - `ucm`: CineMatch movies mapped to MovieLens (534 titles in tuning, 556 in test).
 - `u20k`: the 20,000 titles with the most positives before the cutoff, plus every `ucm` title, plus titles first rated inside the window with 20 or more window positives (about 20,100 titles).
 
-The masked-recent variant hides every pre-cutoff interaction with a title released in 2021 or later (MovieLens title year, else the CineMatch year) from model inputs. Those titles stay in the catalog and as targets, so they behave like live titles with no interaction data. Each result file reports how many targets are cold.
+The masked-recent variant hides every pre-cutoff interaction with a title released in 2021 or later (MovieLens title year, else the CineMatch year) from model inputs. Those titles stay in the catalog and as targets, so they behave like live titles with no interaction data. Slices, targets and exclusions come from unmasked ratings, so both variants score the same users on the same targets; a user whose only earlier positives are on masked titles stays in `main` with an empty model history. Each result file reports how many targets are cold.
 
 ## Metrics
 
@@ -145,7 +145,7 @@ Test window metrics. Recall and NDCG show 95% user-bootstrap intervals; coverage
 | u20k | 20,102 | 195,527 | 15,472,051 | 0.0039 | 50 | 86,787 | 4,586 (5.3%) | 1000 / 100 |
 | u20k-masked | 20,102 | 195,525 | 15,439,072 | 0.0039 | 50 | 86,787 | 14,860 (17.1%) | 16000 / 100 |
 
-Runtime and peak memory per config: ucm 6s / 3.4 GB, ucm-masked 6s / 3.4 GB, u20k 210s / 9.0 GB, u20k-masked 216s / 10.0 GB.
+Runtime and peak memory per config: ucm 6s / 3.4 GB, ucm-masked 6s / 3.4 GB, u20k 208s / 9.9 GB, u20k-masked 215s / 10.1 GB.
 <!-- results:end -->
 
 Reading the tables:
@@ -153,6 +153,7 @@ Reading the tables:
 - Neither baseline can score a title with no positives before the cutoff, so the cold slice is zero by construction. It is the bar for content-based models.
 - Every λ is inside its grid. On ucm, validation NDCG@10 moves by less than 0.001 between λ = 1 and λ = 250. The median ucm title has about 2,700 positives on the Gram diagonal, so a small penalty barely changes the solve, and the ucm picks (50 for EASE, 2 for top-20) are weakly identified. Against the old λ = 100, main-slice test metrics move by at most 0.001 and top-20 onboarding NDCG@10 drops from 0.369 to 0.365, inside both intervals.
 - On u20k, EASE peaks at λ = 1,000 and top-20 at 100, as before. u20k-masked EASE now peaks at 16,000, past the old cap of 2,000. Its main-slice NDCG@10 rises from 0.102 to 0.104, while coverage@10 falls from 0.111 to 0.079 and the popularity percentile rises from 96.8 to 98.0. A large λ pulls EASE towards raw co-occurrence counts, which favour popular titles.
+- Masking raises popularity's onboarding Recall@10 (ucm 0.291 to 0.330, u20k 0.290 to 0.331) while it lowers main Recall@10 (ucm 0.214 to 0.154). It is not a leak. Both variants score the same onboarding users with the same seeds, targets and exclusions; only the popularity list changes. Unmasked, three of the ucm top 10 are 2021 and 2022 releases (Dune, Spider-Man: No Way Home, Everything Everywhere All at Once). Masking hides their positives, so Pulp Fiction and two Lord of the Rings films take those slots. Onboarding users are new MovieLens accounts rating older favourites: 5.2% of their ucm targets are 2021+ releases, against 25.7% for main users (4.0% and 17.1% on u20k). Last year's most-liked titles are a poor prior for them, and masking removes the recent ones.
 
 ## License
 

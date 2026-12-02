@@ -308,7 +308,8 @@ def build_phase_split(
     histories, counts), while window positives on those titles stay as
     targets. That mimics live titles that have no interaction data yet.
     Exclusions always use every pre-cutoff rating, since a title the user
-    already rated cannot be a target either way.
+    already rated cannot be a target either way, and slice membership uses
+    every pre-cutoff positive, so both variants score the same users.
     """
     item_ids = np.asarray(universe_ids, dtype=np.int32)
     n_items = item_ids.size
@@ -359,7 +360,12 @@ def build_phase_split(
     target_items = items[window_positive][unseen]
     target_times = timestamps[window_positive][unseen]
 
-    has_history = visible_per_user[target_users] > 0
+    # Slice membership counts every positive before the cutoff, masked or
+    # not, so masking changes what models see but never who is scored or on
+    # what. A user whose only positives are on masked titles stays in main
+    # with an empty model history.
+    positives_per_user = np.bincount(users[before & positive], minlength=user_space)
+    has_history = positives_per_user[target_users] > 0
     main = _main_slice(
         target_users[has_history],
         target_items[has_history],

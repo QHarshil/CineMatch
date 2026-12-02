@@ -25,3 +25,6 @@ eval/models/
 eval/results/
 eval/ai/results/
 deploy/otel/out/
+# MovieLens downloads and fitted models are rebuilt locally; only result JSONs are tracked.
+research/data/
+research/artifacts/

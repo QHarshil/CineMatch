@@ -1,0 +1,17 @@
+[project]
+name = "cinematch-research"
+version = "0.1.0"
+description = "Offline evaluation of CineMatch recommenders on MovieLens ml-32m"
+requires-python = ">=3.13"
+readme = "README.md"
+
+[tool.setuptools]
+packages = ["cinematch_research"]
+
+[tool.black]
+line-length = 88
+target-version = ["py313"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

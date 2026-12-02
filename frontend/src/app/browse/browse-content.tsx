@@ -6,7 +6,7 @@ import { Film, ChevronDown } from "lucide-react";
 import type { Movie, RetrievalMode } from "@/types/movie";
 import { discoverTitles } from "@/lib/api";
 import { MovieCard } from "@/components/movie-card";
-import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { loadSupabaseBrowserClient } from "@/lib/supabase-loader";
 import { BROWSE_PAGE_SIZE, browseTitles, type CatalogSort } from "@/lib/catalog";
 
 type SortOption = CatalogSort;
@@ -53,11 +53,12 @@ export function BrowseContent({ genres, initialTitles, searchQuery }: BrowseCont
   const [sortOpen, setSortOpen] = useState(false);
   const [retrieval, setRetrieval] = useState<RetrievalMode | null>(null);
   const sortRef = useRef<HTMLDivElement>(null);
-  const supabase = useRef(createSupabaseBrowserClient());
 
+  // The first page is prerendered, so the client loads on the first filter,
+  // sort, or Load more.
   const fetchFromSupabase = useCallback(
-    (genre: string, sortKey: SortOption, offset: number) =>
-      browseTitles(supabase.current, {
+    async (genre: string, sortKey: SortOption, offset: number) =>
+      browseTitles(await loadSupabaseBrowserClient(), {
         genre: genre === "All" ? undefined : genre,
         sort: sortKey,
         offset,

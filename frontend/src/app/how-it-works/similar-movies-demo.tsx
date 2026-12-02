@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import { tmdbImage } from "@/lib/tmdb-image";
 import { Loader2, Search } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { loadSupabaseBrowserClient } from "@/lib/supabase-loader";
 import { nearestTitles } from "@/lib/catalog";
 import type { SimilarTitle } from "@/types/movie";
 
@@ -33,7 +33,8 @@ export function SimilarMoviesDemo({ seedMovies }: { seedMovies: SeedMovie[] }) {
     setLoading(true);
     setSearched(true);
 
-    nearestTitles(createSupabaseBrowserClient(), movieId, NEIGHBOR_COUNT)
+    loadSupabaseBrowserClient()
+      .then((supabase) => nearestTitles(supabase, movieId, NEIGHBOR_COUNT))
       .catch(() => ({ seedTitle: null, neighbors: [] }))
       .then((nearest) => {
         if (request !== latestRequest.current) return;

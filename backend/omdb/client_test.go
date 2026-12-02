@@ -2,8 +2,11 @@ package omdb
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,8 +91,61 @@ func TestFetchRequiresAPIKey(t *testing.T) {
 	}
 }
 
+func TestDefaultBaseURLUsesHTTPS(t *testing.T) {
+	if !strings.HasPrefix(NewClient("k").baseURL, "https://") {
+		t.Fatalf("base URL %q sends the key in clear text", NewClient("k").baseURL)
+	}
+}
+
+func TestFetchErrorOmitsTheKey(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // every request now fails to connect
+	c := NewClient("secret-omdb-key")
+	c.baseURL = srv.URL + "/"
+
+	_, err := c.Fetch(context.Background(), "Heat", 1995, "movie")
+	if err == nil {
+		t.Fatal("expected a connection error")
+	}
+	if strings.Contains(err.Error(), "secret-omdb-key") {
+		t.Fatalf("error leaks the key: %v", err)
+	}
+}
+
+func TestFetchPausesAfterTheKeyIsRejected(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"Response":"False","Error":"Request limit reached!"}`))
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	c := NewClient("testkey")
+	c.baseURL = srv.URL + "/"
+	c.now = func() time.Time { return now }
+
+	if _, err := c.Fetch(context.Background(), "Heat", 1995, "movie"); err == nil || errors.Is(err, ErrPaused) {
+		t.Fatalf("first rejection: err = %v", err)
+	}
+	if _, err := c.Fetch(context.Background(), "Ronin", 1998, "movie"); !errors.Is(err, ErrPaused) {
+		t.Fatalf("during the pause: err = %v, want ErrPaused", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("OMDb called %d times, want 1 while paused", hits.Load())
+	}
+
+	now = now.Add(rejectedPause + time.Second)
+	_, _ = c.Fetch(context.Background(), "Ronin", 1998, "movie")
+	if hits.Load() != 2 {
+		t.Fatalf("OMDb called %d times, want a retry after the pause", hits.Load())
+	}
+}
+
 func TestCache(t *testing.T) {
-	c := NewCache(20 * time.Millisecond)
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	c := NewCache(time.Hour, time.Minute)
+	c.now = func() time.Time { return now }
 	ratings := &Ratings{IMDb: ptrFloat(9.0)}
 
 	if _, ok := c.Get("missing"); ok {
@@ -97,12 +153,23 @@ func TestCache(t *testing.T) {
 	}
 
 	c.Set("movie-1", ratings)
-	got, ok := c.Get("movie-1")
-	if !ok || got != ratings {
+	c.SetFailure("movie-2")
+	if got, ok := c.Get("movie-1"); !ok || got != ratings {
 		t.Fatalf("expected cache hit, got ok=%v value=%+v", ok, got)
 	}
+	if got, ok := c.Get("movie-2"); !ok || got != nil {
+		t.Fatalf("failed lookup: ok=%v value=%+v, want a nil hit", ok, got)
+	}
 
-	time.Sleep(30 * time.Millisecond)
+	now = now.Add(2 * time.Minute)
+	if _, ok := c.Get("movie-2"); ok {
+		t.Fatal("a failed lookup should expire after the failure TTL")
+	}
+	if _, ok := c.Get("movie-1"); !ok {
+		t.Fatal("a lookup should outlive the failure TTL")
+	}
+
+	now = now.Add(time.Hour)
 	if _, ok := c.Get("movie-1"); ok {
 		t.Fatal("entry should expire after the TTL")
 	}

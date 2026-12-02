@@ -68,7 +68,7 @@ func main() {
 	} else {
 		slog.Info("OMDB_API_KEY not set, movie ratings disabled")
 	}
-	ratingsCache := omdb.NewCache(24 * time.Hour)
+	ratingsCache := omdb.NewCache(24*time.Hour, 15*time.Minute)
 
 	// Query vectors must come from the model that embedded the catalog, so they
 	// use OpenAI. Without a key, search runs keyword and title matching only.

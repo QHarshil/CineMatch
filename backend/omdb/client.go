@@ -1,7 +1,9 @@
 // Package omdb fetches aggregate IMDb and Rotten Tomatoes ratings from the OMDb
 // API. TMDB does not carry these scores, so the movie detail page enriches a
 // title via OMDb, looked up by title + release year + type. An in-memory TTL
-// cache keeps OMDb calls well under the free tier's daily limit.
+// cache keeps OMDb calls well under the free tier's daily limit, and failed
+// lookups are cached briefly so an outage does not turn every page view into
+// another call.
 package omdb
 
 import (
@@ -17,13 +19,26 @@ import (
 	"time"
 )
 
-const defaultBaseURL = "http://www.omdbapi.com/"
+// The key travels in the query string, so plain http would expose it.
+const defaultBaseURL = "https://www.omdbapi.com/"
+
+// rejectedPause is how long the client stops calling OMDb after a 401. OMDb
+// answers 401 both for a bad key and for "Request limit reached!", and neither
+// clears within minutes, so retrying per request only burns the daily quota.
+const rejectedPause = time.Hour
+
+// ErrPaused is returned without a network call while OMDb is rejecting the key.
+var ErrPaused = errors.New("omdb: paused after the key was rejected")
 
 // Client queries the OMDb API with a configured key.
 type Client struct {
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
+	now        func() time.Time
+
+	mu          sync.Mutex
+	pausedUntil time.Time
 }
 
 // NewClient returns an OMDb client. A 5-second timeout keeps a slow OMDb from
@@ -33,7 +48,20 @@ func NewClient(apiKey string) *Client {
 		apiKey:     apiKey,
 		baseURL:    defaultBaseURL,
 		httpClient: &http.Client{Timeout: 5 * time.Second},
+		now:        time.Now,
 	}
+}
+
+func (c *Client) paused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now().Before(c.pausedUntil)
+}
+
+func (c *Client) pause() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pausedUntil = c.now().Add(rejectedPause)
 }
 
 // Ratings holds the aggregate scores OMDb returns, and doubles as the JSON
@@ -61,6 +89,9 @@ func (c *Client) Fetch(ctx context.Context, title string, year int, mediaType st
 	if c.apiKey == "" {
 		return nil, errors.New("omdb: api key not configured")
 	}
+	if c.paused() {
+		return nil, ErrPaused
+	}
 
 	q := url.Values{}
 	q.Set("apikey", c.apiKey)
@@ -81,10 +112,20 @@ func (c *Client) Fetch(ctx context.Context, title string, year int, mediaType st
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		// *url.Error quotes the request URL, which carries the key. Keep only
+		// the cause so the key never reaches the logs.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("omdb: request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.pause()
+		return nil, fmt.Errorf("omdb: key rejected (HTTP 401), pausing for %s", rejectedPause)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("omdb: HTTP %d", resp.StatusCode)
 	}
@@ -113,21 +154,25 @@ func (c *Client) Fetch(ctx context.Context, title string, year int, mediaType st
 }
 
 // Cache is a concurrency-safe TTL cache of ratings keyed by movie ID. It lets
-// the ratings endpoint serve repeat views without re-querying OMDb.
+// the ratings endpoint serve repeat views without re-querying OMDb. The map is
+// bounded by the catalog size: only IDs of existing titles are stored.
 type Cache struct {
-	mu      sync.RWMutex
-	ttl     time.Duration
-	entries map[string]cacheEntry
+	mu         sync.RWMutex
+	ttl        time.Duration
+	failureTTL time.Duration
+	now        func() time.Time
+	entries    map[string]cacheEntry
 }
 
 type cacheEntry struct {
-	ratings  *Ratings
-	cachedAt time.Time
+	ratings   *Ratings
+	expiresAt time.Time
 }
 
-// NewCache returns a ratings cache with the given freshness window.
-func NewCache(ttl time.Duration) *Cache {
-	return &Cache{ttl: ttl, entries: make(map[string]cacheEntry)}
+// NewCache returns a ratings cache that keeps lookups for ttl and failed
+// lookups for failureTTL.
+func NewCache(ttl, failureTTL time.Duration) *Cache {
+	return &Cache{ttl: ttl, failureTTL: failureTTL, now: time.Now, entries: make(map[string]cacheEntry)}
 }
 
 // Get returns the cached ratings for id and whether a fresh entry exists.
@@ -135,16 +180,26 @@ func (c *Cache) Get(id string) (*Ratings, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	entry, ok := c.entries[id]
-	if !ok || time.Since(entry.cachedAt) > c.ttl {
+	if !ok || !c.now().Before(entry.expiresAt) {
 		return nil, false
 	}
 	return entry.ratings, true
 }
 
-// Set stores ratings for id, stamped with the current time. A nil ratings value
-// is cached too, so a known OMDb miss is not re-fetched until the TTL elapses.
+// Set stores ratings for id. A nil ratings value is cached too, so a known
+// OMDb miss is not re-fetched until the TTL elapses.
 func (c *Cache) Set(id string, ratings *Ratings) {
+	c.store(id, ratings, c.ttl)
+}
+
+// SetFailure records that a lookup for id failed, so the ratings endpoint
+// serves empty ratings without calling OMDb again until failureTTL elapses.
+func (c *Cache) SetFailure(id string) {
+	c.store(id, nil, c.failureTTL)
+}
+
+func (c *Cache) store(id string, ratings *Ratings, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries[id] = cacheEntry{ratings: ratings, cachedAt: time.Now()}
+	c.entries[id] = cacheEntry{ratings: ratings, expiresAt: c.now().Add(ttl)}
 }

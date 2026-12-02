@@ -91,7 +91,7 @@ func TestGetMovieRatings(t *testing.T) {
 			}
 
 			r := chi.NewRouter()
-			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, fetcher, omdb.NewCache(time.Minute)))
+			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, fetcher, omdb.NewCache(time.Minute, time.Minute)))
 
 			req := httptest.NewRequest(http.MethodGet, "/movies/"+tc.id+"/ratings", nil)
 			rec := httptest.NewRecorder()
@@ -127,7 +127,7 @@ func TestGetMovieRatings(t *testing.T) {
 func TestGetMovieRatingsServesCache(t *testing.T) {
 	validID := "11111111-1111-1111-1111-111111111111"
 	imdb := 7.7
-	cache := omdb.NewCache(time.Minute)
+	cache := omdb.NewCache(time.Minute, time.Minute)
 	cache.Set(validID, &omdb.Ratings{IMDb: &imdb})
 
 	// A fetcher that would error, plus a querier that fails the test if called,
@@ -151,5 +151,39 @@ func TestGetMovieRatingsServesCache(t *testing.T) {
 	}
 	if fetcher.called {
 		t.Error("fetcher was called despite a cache hit")
+	}
+}
+
+func TestGetMovieRatingsCachesFailedLookups(t *testing.T) {
+	validID := "11111111-1111-1111-1111-111111111111"
+	tests := []struct {
+		name       string
+		fetchErr   error
+		wantCached bool
+	}{
+		{name: "omdb error is cached", fetchErr: errors.New("omdb down"), wantCached: true},
+		{name: "omdb pause is cached", fetchErr: omdb.ErrPaused, wantCached: true},
+		{name: "client disconnect is not cached", fetchErr: context.Canceled, wantCached: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &stubQuerier{
+				getMovieByIDFunc: func(_ context.Context, _ string) (*db.Movie, error) {
+					return &db.Movie{ID: validID, Title: "Heat", ReleaseYear: 1995}, nil
+				},
+			}
+			cache := omdb.NewCache(time.Hour, time.Minute)
+			r := chi.NewRouter()
+			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, &stubFetcher{err: tc.fetchErr}, cache))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil))
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if _, cached := cache.Get(validID); cached != tc.wantCached {
+				t.Errorf("cached = %v, want %v", cached, tc.wantCached)
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -19,6 +20,7 @@ type RatingsFetcher interface {
 type RatingsCache interface {
 	Get(id string) (*omdb.Ratings, bool)
 	Set(id string, ratings *omdb.Ratings)
+	SetFailure(id string)
 }
 
 // GetMovieRatings handles GET /movies/{id}/ratings.
@@ -57,7 +59,13 @@ func GetMovieRatings(querier DBQuerier, fetcher RatingsFetcher, cache RatingsCac
 
 		ratings, err := fetcher.Fetch(r.Context(), movie.Title, movie.ReleaseYear, movie.MediaType)
 		if err != nil {
-			slog.Warn("omdb fetch failed", "movie_id", id, "error", err)
+			// A client that hung up says nothing about OMDb, so it is not cached.
+			if !errors.Is(err, context.Canceled) {
+				cache.SetFailure(id)
+			}
+			if !errors.Is(err, omdb.ErrPaused) {
+				slog.Warn("omdb fetch failed", "movie_id", id, "error", err)
+			}
 			writeJSON(w, http.StatusOK, omdb.Ratings{})
 			return
 		}

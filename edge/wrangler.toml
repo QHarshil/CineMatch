@@ -1,0 +1,55 @@
+name = "cinematch-edge"
+main = "src/index.ts"
+compatibility_date = "2026-11-25"
+workers_dev = true
+
+# Placeholders only. The deploy passes the real Cloud Run URL and the site
+# origin with --var, and .invalid never resolves, so a deploy that forgets
+# them fails closed with 502.
+[vars]
+BACKEND_URL = "https://backend.invalid"
+ALLOWED_ORIGINS = "http://localhost:3000"
+# Requests forwarded to Cloud Run per UTC day, across all locations. Keeps
+# Cloud Run inside its free CPU allowance however many IPs send traffic.
+ORIGIN_DAILY_BUDGET = "8000"
+
+# Service-account key JSON for minting Cloud Run ID tokens.
+[secrets]
+required = ["GCP_SA_KEY"]
+
+# One binding per tier because limit and period are fixed per binding.
+# namespace_id must be unique within the Cloudflare account; reusing one
+# would share counters with another Worker.
+[[ratelimits]]
+name = "RATE_LIMIT_ASSISTANT"
+namespace_id = "7101"
+simple = { limit = 6, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_RECOMMEND"
+namespace_id = "7102"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_WRITE"
+namespace_id = "7103"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_SEARCH"
+namespace_id = "7104"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RATE_LIMIT_DEFAULT"
+namespace_id = "7105"
+simple = { limit = 60, period = 60 }
+
+# One SQLite-backed object per UTC day holds the global origin budget.
+[[durable_objects.bindings]]
+name = "ORIGIN_BUDGET"
+class_name = "OriginBudget"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OriginBudget"]

@@ -36,6 +36,9 @@ describe("HomePage", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/describe a mood/i);
     expect(screen.getByLabelText("Describe what you want to watch")).toBeInTheDocument();
     expect(screen.getByText("Agent eval cases passed")).toBeInTheDocument();
+    // The synthetic ranker check must never be presented as a retrieval benchmark.
+    expect(screen.getByText("NDCG@10, synthetic users")).toBeInTheDocument();
+    expect(screen.queryByText(/NDCG@10, LambdaMART/)).not.toBeInTheDocument();
     expect(await screen.findByText(/1\s+Inception\s+cos 0\.52/)).toBeInTheDocument();
     expect(discoverTitles).toHaveBeenCalledWith(
       "mind-bending dream heist",

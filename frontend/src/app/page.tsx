@@ -21,8 +21,8 @@ const METRICS: Metric[] = [
   {
     value: RANKER_EVAL.lambdamartNdcg10,
     decimals: 3,
-    label: "NDCG@10, LambdaMART",
-    detail: `Re-ranker on held-out users, up ${RANKER_EVAL.liftOverPopularity}% on a popularity baseline.`,
+    label: "NDCG@10, synthetic users",
+    detail: "Simulated users re-sorting titles they already rated. A sanity check, not a full-catalog benchmark.",
   },
   {
     value: RANKER_EVAL.rerankP95Ms,
@@ -187,7 +187,9 @@ export default async function HomePage() {
               CineMatch
             </span>
           </div>
-          <div className="flex items-center px-6 py-5">NDCG@10 0.81 · ~0.9 ms re-rank</div>
+          <div className="flex items-center px-6 py-5">
+            Hybrid search P@10 {SEARCH_EVAL.modes[2].descriptionP10.toFixed(2)} · ~{RANKER_EVAL.rerankP95Ms} ms re-rank
+          </div>
           <div className="flex items-center px-6 py-5 sm:justify-end">Next.js · Go · pgvector · 2026</div>
         </footer>
       </div>

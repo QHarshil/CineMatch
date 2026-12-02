@@ -82,12 +82,12 @@ The description queries are paraphrases scored by TMDB genre; a random ranking g
 | Ungrounded picks shown | 0 (1 caught) | 0 |
 | Latency p50 / p95 | 3.3 / 5.9 s | 10.8 / 19.3 s |
 
-| Ranker (`eval/eval_rankers.py`) | NDCG@10 | MRR |
+| Ranker, synthetic sanity check (`eval/eval_rankers.py`) | NDCG@10 | MRR |
 |---|---|---|
 | Popularity baseline | 0.716 | 0.875 |
 | **Two-stage, LambdaMART** | **0.814** | **0.988** |
 
-LambdaMART is 14% ahead of popularity on held-out synthetic users, with a 0.9 ms p95 re-rank. Methods are in [eval/README.md](eval/README.md) and [eval/ai/README.md](eval/ai/README.md).
+LambdaMART is 14% ahead of popularity on held-out synthetic users, with a 0.9 ms p95 re-rank. Each synthetic user re-sorts titles they already rated, so this checks the ranker and does not measure retrieval over the catalog. A MovieLens 32M evaluation with a temporal split replaces it. Methods are in [eval/README.md](eval/README.md) and [eval/ai/README.md](eval/ai/README.md).
 
 ![Eval tables on the How It Works page](docs/screenshots/evals.jpg)
 

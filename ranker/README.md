@@ -129,7 +129,7 @@ The production re-ranker: a LightGBM model trained with the `lambdarank` objecti
 | user_like_ratio | Fraction of the user's interactions that are "like" (sent by the Go backend) |
 | user_interaction_count | Total interactions for this user (sent by the Go backend) |
 
-The feature vector in `lambdamart_ranker.py` must exactly match `FEATURE_COLUMNS` in `eval/build_training_data.py`. If you add or reorder features in training, update the ranker too. On synthetic eval this model leads on NDCG@10 (0.814, +14% over a popularity baseline).
+The feature vector in `lambdamart_ranker.py` must exactly match `FEATURE_COLUMNS` in `eval/build_training_data.py`. If you add or reorder features in training, update the ranker too. On the synthetic sanity check this model leads on NDCG@10 (0.814, +14% over a popularity baseline). That check re-sorts titles each user already rated, so it does not measure retrieval.
 
 Training details: 200 boost rounds, 31 leaves, learning rate 0.05, lambdarank truncation at 10. See `eval/train_lambdamart.py` for the full config.
 

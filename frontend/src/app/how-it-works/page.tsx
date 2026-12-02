@@ -206,7 +206,7 @@ export default async function HowItWorksPage() {
               <span className="font-medium text-foreground">Learned re-ranker:</span> The weights above are the
               transparent linear baseline. Production serves a LambdaMART model (LightGBM) that directly optimizes NDCG
               and learns non-linear preferences the handcrafted weights cannot capture, such as a vote-average sweet
-              spot or an era preference. It leads the offline eval below. The ranker service supports both models and
+              spot or an era preference. It leads the synthetic check below. The ranker service supports both models and
               routes between them per request.
             </p>
           </div>
@@ -215,7 +215,7 @@ export default async function HowItWorksPage() {
 
       <SectionReveal className="border-t border-border px-4 py-20">
         <div className="mx-auto max-w-4xl">
-          <SectionHeading number="04" title="Evaluation" subtitle="Measuring recommendation quality" />
+          <SectionHeading number="04" title="Evaluation" subtitle="A synthetic sanity check" />
 
           <div className="mb-12 grid gap-6 sm:grid-cols-3">
             <MetricCard
@@ -268,9 +268,11 @@ export default async function HowItWorksPage() {
             </table>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Evaluated on 40 held-out synthetic users with 1,695 interactions over a 494-title snapshot of the catalog.
-            Synthetic users have non-linear taste profiles (favourite era, vote-average sweet spot, genre-dependent
-            recency) with Gaussian noise to simulate realistic behavior.
+            These rows come from 40 held-out synthetic users with 1,695 interactions over a 494-title snapshot. Each
+            user re-sorts the titles they already rated, so every model reaches a hit rate of 1.0. The table shows the
+            ranker learned the simulated tastes (favourite era, vote-average sweet spot, genre-dependent recency). It
+            does not measure retrieval over the full catalog. A MovieLens 32M evaluation with a temporal split and
+            full-catalog metrics will replace it.
           </p>
         </div>
       </SectionReveal>

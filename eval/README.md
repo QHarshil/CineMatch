@@ -50,9 +50,11 @@ Formula: `DCG = sum(gain_i / log2(i + 2))`, normalized by the ideal DCG (if you 
 
 Relevance is defined as interactions of type "like" or "watch" (relevance label >= 2).
 
-## Results
+## Results (synthetic sanity check)
 
-Most recent eval (held-out: 40 users, 1,695 interactions), produced by `eval_rankers.py`:
+Most recent eval (held-out: 40 users, 1,695 interactions), produced by `eval_rankers.py`.
+
+Read these numbers as a sanity check. Each user's own rated rows (about 42) are re-sorted, so the eval never ranks the full catalog, and every model reaches a hit rate of 1.0. `user_like_ratio` and `user_interaction_count` are also counted over the test rows. The table shows the ranker learned the simulated tastes; it does not measure retrieval. A MovieLens 32M evaluation with a global temporal split and full-catalog metrics replaces it.
 
 | Model | NDCG@10 | MRR | Hit Rate@10 |
 |-------|---------|-----|-------------|

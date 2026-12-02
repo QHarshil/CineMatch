@@ -6,6 +6,12 @@
  *   Agent:     eval/ai/assistant.eval.ts
  */
 
+/**
+ * A synthetic sanity check, not a retrieval benchmark: 40 simulated users each
+ * re-sort the ~42 titles they already rated, and every model reaches a hit rate
+ * of 1.0. It shows the ranker learned the simulated tastes. A MovieLens 32M
+ * evaluation over the full catalog replaces it.
+ */
 export const RANKER_EVAL = {
   lambdamartNdcg10: 0.814,
   liftOverPopularity: 14,

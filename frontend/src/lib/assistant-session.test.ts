@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyEvent, confidenceOf, newExchange, toTurns, type Exchange } from "./assistant-session";
-import type { AssistantPick } from "./assistant-stream";
+import type { AssistantPick, PreferenceEvent } from "./assistant-stream";
 import { arrival } from "@/test/fixtures";
 
 const pick: AssistantPick = {
@@ -50,6 +50,39 @@ describe("applyEvent", () => {
       data: { id: "c1", tool: "find_similar", count: 0, latency_ms: 3, error: "unknown ref" },
     });
     expect(ex.steps[0]).toMatchObject({ status: "error", error: "unknown ref" });
+  });
+
+  it("collects the preferences a run saved, in order", () => {
+    const horror: PreferenceEvent = {
+      id: "p1",
+      facet: "genre",
+      value: "horror",
+      label: "horror",
+      polarity: "avoid",
+      strength: "strong",
+      scope: "session",
+      source: "stated",
+      status: "created",
+    };
+    const series: PreferenceEvent = { ...horror, id: "p2", facet: "media_type", value: "tv", label: "series" };
+    let ex = applyEvent(newExchange("e1", "no horror, a series"), { type: "preference", data: horror });
+    ex = applyEvent(ex, { type: "preference", data: series });
+    expect(ex.preferences.map((p) => p.id)).toEqual(["p1", "p2"]);
+  });
+
+  it("keeps a clarify question once, with its options", () => {
+    const clarify = {
+      facet: "media_type",
+      question: "Films or series?",
+      options: [
+        { value: "movie", label: "Films" },
+        { value: "tv", label: "Series" },
+      ],
+    };
+    let ex = applyEvent(newExchange("e1", "something tense"), { type: "clarify", data: clarify });
+    ex = applyEvent(ex, { type: "message", data: { text: "Films or series?" } });
+    expect(ex.clarify).toEqual(clarify);
+    expect(ex.message).toBe("Films or series?");
   });
 });
 

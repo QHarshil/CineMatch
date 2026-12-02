@@ -51,12 +51,48 @@ export interface DoneEvent {
   remaining_today: number;
 }
 
+export type PreferencePolarity = "prefer" | "avoid";
+export type PreferenceStrength = "mild" | "strong" | "must";
+export type PreferenceSource = "stated" | "inferred" | "corrected";
+
+/**
+ * A preference the run saved (backend/assistant/events.go PreferenceData).
+ * The label is built in Go from the vocabulary and catalog titles, never from
+ * model text.
+ */
+export interface PreferenceEvent {
+  id: string;
+  facet: string;
+  value?: string;
+  movie_id?: string;
+  label: string;
+  polarity: PreferencePolarity;
+  strength: PreferenceStrength;
+  /** "saved" applies to later chats; "session" to this chat only. */
+  scope: "saved" | "session";
+  source: PreferenceSource;
+  status: "created" | "updated" | "unchanged";
+}
+
+/**
+ * A question the clarify policy asked instead of recommending
+ * (backend/assistant/events.go ClarifyData). A message event with the same
+ * question follows it.
+ */
+export interface ClarifyEvent {
+  facet: string;
+  question: string;
+  options: { value: string; label: string }[];
+}
+
 export type AssistantEvent =
   | { type: "start"; data: { model: string; prompt_version: string } }
   | { type: "tool_call"; data: ToolCallEvent }
   | { type: "tool_result"; data: ToolResultEvent }
   | { type: "picks"; data: PicksEvent }
   | { type: "message"; data: { text: string } }
+  | { type: "clarify"; data: ClarifyEvent }
+  | { type: "preference"; data: PreferenceEvent }
   | { type: "error"; data: { code: string; message: string } }
   | { type: "done"; data: DoneEvent };
 
@@ -95,12 +131,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const REQUIRED_FIELDS: Record<AssistantEvent["type"], Record<string, string>> = {
+/** A JSON type, or the strings a field may hold. */
+type FieldKind = "string" | "number" | "array" | readonly string[];
+
+function hasKind(value: unknown, kind: FieldKind): boolean {
+  if (kind === "array") return Array.isArray(value);
+  if (typeof kind === "string") return typeof value === kind;
+  return typeof value === "string" && kind.includes(value);
+}
+
+const REQUIRED_FIELDS: Record<AssistantEvent["type"], Record<string, FieldKind>> = {
   start: { model: "string" },
   tool_call: { id: "string", tool: "string", label: "string" },
   tool_result: { id: "string", tool: "string", count: "number" },
   picks: { message: "string", picks: "array", dropped: "number" },
   message: { text: "string" },
+  clarify: { facet: "string", question: "string", options: "array" },
+  preference: {
+    id: "string",
+    facet: "string",
+    label: "string",
+    polarity: ["prefer", "avoid"],
+    strength: ["mild", "strong", "must"],
+    scope: ["saved", "session"],
+    source: ["stated", "inferred", "corrected"],
+    status: ["created", "updated", "unchanged"],
+  },
   error: { code: "string", message: "string" },
   done: { run_id: "string", status: "string", latency_ms: "number" },
 };
@@ -110,7 +166,7 @@ const REQUIRED_FIELDS: Record<AssistantEvent["type"], Record<string, string>> = 
  * malformed payloads return null, so a server change cannot crash the UI.
  */
 export function toAssistantEvent(raw: RawEvent): AssistantEvent | null {
-  if (!(raw.event in REQUIRED_FIELDS)) return null;
+  if (!Object.hasOwn(REQUIRED_FIELDS, raw.event)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw.data);
@@ -120,15 +176,23 @@ export function toAssistantEvent(raw: RawEvent): AssistantEvent | null {
   if (!isRecord(parsed)) return null;
   const required = REQUIRED_FIELDS[raw.event as AssistantEvent["type"]];
   for (const [field, kind] of Object.entries(required)) {
-    const value = parsed[field];
-    const ok = kind === "array" ? Array.isArray(value) : typeof value === kind;
-    if (!ok) return null;
+    if (!hasKind(parsed[field], kind)) return null;
   }
   if (raw.event === "picks") {
     const picks = parsed.picks as unknown[];
     if (!picks.every((p) => isRecord(p) && isRecord(p.movie) && typeof p.movie.id === "string")) {
       return null;
     }
+  }
+  if (raw.event === "clarify") {
+    const options = parsed.options as unknown[];
+    if (!options.every((o) => isRecord(o) && typeof o.value === "string" && typeof o.label === "string")) {
+      return null;
+    }
+  }
+  if (raw.event === "preference") {
+    const optional = [parsed.value, parsed.movie_id];
+    if (!optional.every((field) => field === undefined || typeof field === "string")) return null;
   }
   return { type: raw.event, data: parsed } as AssistantEvent;
 }
@@ -181,12 +245,14 @@ export async function* streamAssistant(options: {
   apiBase: string;
   token: string;
   turns: ChatTurn[];
+  /** A random UUID per chat. It scopes the preferences kept for this chat. */
+  conversationId?: string;
   signal?: AbortSignal;
 }): AsyncGenerator<AssistantEvent> {
   const res = await fetch(`${options.apiBase}/assistant`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(options.token) },
-    body: JSON.stringify({ messages: options.turns }),
+    body: JSON.stringify({ messages: options.turns, conversation_id: options.conversationId }),
     signal: options.signal,
   });
   if (!res.ok || !res.body) {

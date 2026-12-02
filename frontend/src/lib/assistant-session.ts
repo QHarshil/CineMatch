@@ -1,4 +1,12 @@
-import type { AssistantEvent, AssistantPick, ChatTurn, DoneEvent, RunStatus } from "./assistant-stream";
+import type {
+  AssistantEvent,
+  AssistantPick,
+  ChatTurn,
+  ClarifyEvent,
+  DoneEvent,
+  PreferenceEvent,
+  RunStatus,
+} from "./assistant-stream";
 
 export interface ToolStep {
   id: string;
@@ -24,6 +32,10 @@ export interface Exchange {
   message: string;
   picks: AssistantPick[];
   dropped: number;
+  /** Preferences the run saved, in the order they arrived. */
+  preferences: PreferenceEvent[];
+  /** Answer options when the run asked a question instead of recommending. */
+  clarify?: ClarifyEvent;
   model?: string;
   promptVersion?: string;
   run?: DoneEvent;
@@ -31,7 +43,7 @@ export interface Exchange {
 }
 
 export function newExchange(id: string, prompt: string): Exchange {
-  return { id, prompt, status: "streaming", steps: [], message: "", picks: [], dropped: 0 };
+  return { id, prompt, status: "streaming", steps: [], message: "", picks: [], dropped: 0, preferences: [] };
 }
 
 /** Folds one stream event into the exchange. Pure, so it is easy to test. */
@@ -74,6 +86,11 @@ export function applyEvent(exchange: Exchange, event: AssistantEvent): Exchange 
       return { ...exchange, message: event.data.message, picks: event.data.picks, dropped: event.data.dropped };
     case "message":
       return { ...exchange, message: event.data.text };
+    case "clarify":
+      // The question is the message; the message event that follows repeats it.
+      return { ...exchange, clarify: event.data, message: event.data.question };
+    case "preference":
+      return { ...exchange, preferences: [...exchange.preferences, event.data] };
     case "error":
       return { ...exchange, error: { message: event.data.message } };
     case "done":
@@ -127,6 +144,11 @@ export const TOOLS: Record<string, { label: string; description: string }> = {
     description: "The two-stage recommender: pgvector, then LambdaMART.",
   },
   present_picks: { label: "Present picks", description: "Ends the run. Only titles a tool returned are accepted." },
+  get_preferences: { label: "Read preferences", description: "What the person said they like or avoid." },
+  update_preference: {
+    label: "Note preference",
+    description: "Notes a like or avoid for this chat, or for later chats when the person asks.",
+  },
 };
 
 /** A quota reset time from the API, in the viewer's local time. */

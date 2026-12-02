@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { readAssistantStream, splitEvents, toAssistantEvent } from "./assistant-stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readAssistantStream, splitEvents, streamAssistant, toAssistantEvent } from "./assistant-stream";
 
 function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -44,6 +44,100 @@ describe("toAssistantEvent", () => {
     });
     const event = toAssistantEvent({ event: "picks", data });
     expect(event?.type).toBe("picks");
+  });
+
+  it("rejects event names inherited from Object", () => {
+    expect(toAssistantEvent({ event: "constructor", data: "{}" })).toBeNull();
+  });
+});
+
+describe("toAssistantEvent preference", () => {
+  const preference = {
+    id: "8f14e45f-ceea-4e8b-9d1a-2b0c6c1d0a11",
+    facet: "genre",
+    value: "horror",
+    label: "horror",
+    polarity: "avoid",
+    strength: "strong",
+    scope: "saved",
+    source: "stated",
+    status: "created",
+  };
+  const raw = (fields: Record<string, unknown>) => ({ event: "preference", data: JSON.stringify(fields) });
+
+  it("accepts a genre preference", () => {
+    expect(toAssistantEvent(raw(preference))).toEqual({ type: "preference", data: preference });
+  });
+
+  it("accepts a title preference with movie_id and no value", () => {
+    const title = { ...preference, facet: "title", value: undefined, movie_id: "m1", label: '"Oldboy"' };
+    expect(toAssistantEvent(raw(title))?.type).toBe("preference");
+  });
+
+  it.each([
+    ["an unknown polarity", { polarity: "love" }],
+    ["an unknown strength", { strength: "very" }],
+    ["the database scope name", { scope: "persistent" }],
+    ["an unknown source", { source: "model" }],
+    ["the limit status, which never streams", { status: "limit" }],
+    ["a missing label", { label: undefined }],
+    ["a numeric value", { value: 7 }],
+    ["a non-string movie_id", { movie_id: ["m1"] }],
+  ])("rejects %s", (_name, change) => {
+    expect(toAssistantEvent(raw({ ...preference, ...change }))).toBeNull();
+  });
+});
+
+describe("toAssistantEvent clarify", () => {
+  const clarify = {
+    facet: "media_type",
+    question: "Films or series?",
+    options: [
+      { value: "movie", label: "Films" },
+      { value: "tv", label: "Series" },
+    ],
+  };
+  const raw = (fields: Record<string, unknown>) => ({ event: "clarify", data: JSON.stringify(fields) });
+
+  it("accepts a question with options", () => {
+    expect(toAssistantEvent(raw(clarify))).toEqual({ type: "clarify", data: clarify });
+  });
+
+  it.each([
+    ["a missing question", { question: undefined }],
+    ["options that are not a list", { options: { value: "tv", label: "Series" } }],
+    ["an option without a label", { options: [{ value: "tv" }] }],
+    ["an option with a numeric value", { options: [{ value: 1, label: "Series" }] }],
+  ])("rejects %s", (_name, change) => {
+    expect(toAssistantEvent(raw({ ...clarify, ...change }))).toBeNull();
+  });
+});
+
+describe("streamAssistant", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function sentBody(conversationId?: string): Promise<unknown> {
+    const fetchMock = vi.fn(async () => new Response("", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const turns = [{ role: "user" as const, content: "no horror" }];
+    const events = [];
+    for await (const event of streamAssistant({ apiBase: "http://api", token: "t", turns, conversationId })) {
+      events.push(event);
+    }
+    expect(events).toEqual([]);
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    return JSON.parse(String(init.body));
+  }
+
+  it("sends the conversation ID with the messages", async () => {
+    expect(await sentBody("6f9619ff-8b86-4d11-b42d-00c04fc964ff")).toEqual({
+      messages: [{ role: "user", content: "no horror" }],
+      conversation_id: "6f9619ff-8b86-4d11-b42d-00c04fc964ff",
+    });
+  });
+
+  it("leaves the field out without one, as the eval runner sends", async () => {
+    expect(await sentBody()).toEqual({ messages: [{ role: "user", content: "no horror" }] });
   });
 });
 

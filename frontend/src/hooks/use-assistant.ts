@@ -5,9 +5,14 @@ import { AssistantRequestError, streamAssistant } from "@/lib/assistant-stream";
 import { applyEvent, newExchange, toTurns, type Exchange } from "@/lib/assistant-session";
 import { API_BASE, fetchAssistantUsage, type AssistantUsage } from "@/lib/api";
 
-/** Owns the conversation, the live stream, and today's quota. */
+/**
+ * Owns the conversation, the live stream, and today's quota. Each chat has a
+ * random conversation ID, replaced on reset, that scopes the preferences the
+ * assistant keeps for that chat.
+ */
 export function useAssistant(token: string | undefined) {
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [conversationId, setConversationId] = useState(() => crypto.randomUUID());
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   // State updates land on the next render, so a second click in the same
@@ -51,7 +56,13 @@ export function useAssistant(token: string | undefined) {
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        for await (const event of streamAssistant({ apiBase: API_BASE, token, turns, signal: controller.signal })) {
+        for await (const event of streamAssistant({
+          apiBase: API_BASE,
+          token,
+          turns,
+          conversationId,
+          signal: controller.signal,
+        })) {
           update((ex) => applyEvent(ex, event));
           if (event.type === "done") {
             setUsage((u) => (u ? { ...u, remaining: event.data.remaining_today, used: u.used + 1 } : u));
@@ -83,14 +94,15 @@ export function useAssistant(token: string | undefined) {
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [token],
+    [token, conversationId],
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
   const reset = useCallback(() => {
     abortRef.current?.abort();
     setExchanges([]);
+    setConversationId(crypto.randomUUID());
   }, []);
 
-  return { exchanges, usage, busy, send, stop, reset };
+  return { exchanges, usage, busy, send, stop, reset, conversationId };
 }

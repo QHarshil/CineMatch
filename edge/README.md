@@ -1,0 +1,119 @@
+# edge
+
+Cloudflare Worker in front of the CineMatch Go API. Cloud Run runs with `--no-allow-unauthenticated`, so a browser can reach the API only through this Worker. It runs on the Workers Free plan, which stops serving at 100,000 requests a day (error 1027), so a flood is capped at the edge. It is also the first rate limit, so most abusive traffic never reaches Cloud Run.
+
+## Request flow
+
+```
+browser
+  |
+  v
+Worker (cinematch-edge)
+  1. path allowlist ............... 404 for anything the Go router does not serve
+  2. OPTIONS ...................... preflight answered here, same policy as cors.go
+  3. method per route ............. 405 with Allow
+  4. rate limit, CF-Connecting-IP . 429, Retry-After: 60
+  5. body cap, 10 KB .............. 413, checked on Content-Length and while streaming
+  6. public GET cache ............. HIT from the isolate LRU, then the Cache API
+  7. Google ID token, forward ..... 502 if the token endpoint or Cloud Run is unreachable
+  |
+  |  X-Serverless-Authorization: Bearer <ID token for the service account>
+  |  Authorization / X-Authorization: <Supabase JWT, untouched>
+  |  X-Client-IP: <CF-Connecting-IP>
+  v
+Cloud Run: BACKEND_URL      (/lab/* goes to LAB_URL with the prefix stripped)
+```
+
+Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, cache hits) carries CORS headers for allowed origins.
+
+## Routes
+
+| Path | Methods | Rate tier | Edge cache TTL |
+|---|---|---|---|
+| `/health` | GET | default | none |
+| `/movies` | GET | default | 300 s |
+| `/movies/{id}` | GET | default | 3600 s |
+| `/movies/{id}/ratings` | GET | default | 86400 s |
+| `/search` | GET | search | 300 s |
+| `/discover` | GET | search | 300 s |
+| `/recommend` | GET | recommend | none |
+| `/interactions` | GET, POST | default, write | none |
+| `/ratings` | PUT | write | none |
+| `/assistant` | POST | assistant | none |
+| `/assistant/usage` | GET | default | none |
+
+The same set under `/lab` is forwarded to `LAB_URL`, the second Cloud Run service that runs the same binary with a different assistant engine. `{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key.
+
+## Rate limits
+
+One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per tier, since limit and period are fixed per binding. The key is `<tier>:<CF-Connecting-IP>`, and `/lab` shares counters with the main API.
+
+| Tier | Requests per 60 s | Matches |
+|---|---|---|
+| assistant | 6 | POST `/assistant`, including under `/lab` |
+| recommend | 10 | `/recommend` |
+| write | 20 | POST `/interactions`, PUT `/ratings` |
+| search | 30 | `/search`, `/discover` |
+| default | 120 | everything else |
+
+Counts are kept per Cloudflare location and are eventually consistent, so a client spread across locations can exceed a limit briefly. The Go limits still apply behind the Worker; its global `RATE_LIMIT_RPM` is 60, so for default-tier routes Go answers 429 before the edge does. Preflights are answered before the rate limit and never reach Cloud Run.
+
+## Caching
+
+Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/movies/{id}/ratings`, `/search` and `/discover` are cached. A request carrying `Authorization` or `X-Authorization` always goes to the origin.
+
+- **Key.** Only the params the handler reads are kept (`limit`, `offset` for `/movies`; `q`, `limit` for `/search`; `q`, `limit`, `type`, `genre`, `year_min`, `year_max`, `runtime_max`, `rating_min`, `lang` for `/discover`), first value wins as with Go's `Query().Get`, whitespace is collapsed, empty values are dropped, and names are sorted. The normalized query is also what the origin receives, so a cached body always matches its key and cache-busting params do not reach Cloud Run.
+- **What is stored.** 200 responses without `Set-Cookie`. The TTL is the origin's `Cache-Control: s-maxage` when present, otherwise the route default above. Go sends `Cache-Control: no-store` for browsers; the edge ignores it and restores it on a hit.
+- **Where.** A per-isolate LRU (500 entries, 8 MB, entries up to 256 KB) always, plus the Cache API except on `*.workers.dev`. Cloudflare documents a working Cache API only for Workers on custom domains, so on `workers.dev` the LRU is the only layer. Both are local to one location, and nothing purges them; an edited movie shows up after its TTL.
+- **CORS on hits.** Stored copies drop `Access-Control-*` and `Vary`, and the Worker rebuilds them for each requesting origin.
+- `x-edge-cache: HIT` or `MISS` marks every cacheable request.
+
+## Origin auth
+
+`GCP_SA_KEY` holds the JSON key of a service account with `roles/run.invoker` on both Cloud Run services. The Worker signs an RS256 JWT with WebCrypto (`iss` and `sub` the service-account email, `aud` `https://oauth2.googleapis.com/token`, `target_audience` the origin of `BACKEND_URL` or `LAB_URL`), exchanges it with the `urn:ietf:params:oauth:grant-type:jwt-bearer` grant for an `id_token`, and caches that per audience until 5 minutes before its `exp`. The key is imported once per isolate. Cloud Run checks `X-Serverless-Authorization` and strips its signature before the request reaches Go, which reads the Supabase JWT from `Authorization` or the `X-Authorization` copy the frontend also sends. Any client-sent `X-Serverless-Authorization` or `X-Client-IP` is replaced.
+
+The audience must be the `run.app` URL; Cloud Run does not accept a custom domain as `aud`. Logs carry the route and an error message, never request bodies, tokens or key material.
+
+## Free-plan limits it relies on
+
+From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/):
+
+- 100,000 requests a day, reset at midnight UTC. Past that the Worker returns error 1027 instead of running.
+- 10 ms CPU per request. Waiting on `fetch()` does not count, and there is no duration limit while the client stays connected, so a 75 s assistant stream costs only the CPU spent proxying it.
+- 50 subrequests per request. The Worker makes at most two: the token exchange and the origin call.
+- 128 MB memory per isolate, which bounds the LRU.
+
+## Configuration
+
+| Name | Kind | Value |
+|---|---|---|
+| `BACKEND_URL` | var | `run.app` URL of the main Cloud Run service |
+| `LAB_URL` | var | `run.app` URL of the lab service |
+| `ALLOWED_ORIGINS` | var | comma-separated site origins, as in the Go backend; `http://localhost:3000` when empty |
+| `GCP_SA_KEY` | secret | service-account key JSON |
+
+`wrangler.toml` holds `.invalid` placeholders, so a deploy that omits the real values fails closed with 502. The five `namespace_id` values must be unique within the Cloudflare account.
+
+## Tests
+
+```sh
+npm ci
+npm test            # vitest inside workerd via @cloudflare/vitest-plugin
+npm run typecheck   # generates worker-configuration.d.ts, then runs tsc
+```
+
+Outbound `fetch` is mocked, so the tests need no network and no Cloudflare account. The rate-limit tests use the bindings from `wrangler.toml`, simulated by Miniflare.
+
+## Deploy
+
+Not run from this repo yet. With a logged-in wrangler:
+
+```sh
+npx wrangler secret put GCP_SA_KEY < service-account.json
+npx wrangler deploy \
+  --var BACKEND_URL:https://<backend>.run.app \
+  --var LAB_URL:https://<lab>.run.app \
+  --var ALLOWED_ORIGINS:https://<site origin>
+```
+
+Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.

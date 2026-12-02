@@ -51,10 +51,10 @@ const TECH_STACK = [
     icon: Database,
   },
   {
-    name: "OpenAI Embeddings",
+    name: "Gemini Embeddings",
     role: "Representation Layer",
     reason:
-      "text-embedding-3-small embeds each title and overview once at seeding time; search queries use the same model, cached and capped per day.",
+      "gemini-embedding-001 embeds each title and overview once at seeding time; search queries use the same model, cached and capped per day under the free tier.",
     icon: Layers,
   },
   {
@@ -120,8 +120,8 @@ export default async function HowItWorksPage() {
           <div className="mb-12 grid gap-12 md:grid-cols-2">
             <div className="space-y-5">
               <p className="leading-relaxed text-muted-foreground">
-                Every title is embedded once with OpenAI&apos;s text-embedding-3-small model, from its title and
-                overview, into a 1536-dimensional vector.
+                Every title is embedded once with Google&apos;s gemini-embedding-001 model, from its title and overview,
+                into a 1536-dimensional vector.
               </p>
               <p className="leading-relaxed text-muted-foreground">
                 User preferences are encoded the same way, built from the embeddings of movies they have liked and

@@ -1,7 +1,8 @@
 name: Refresh catalog
 
-# Monthly: seed new English and Korean releases (upserts, so no duplicates),
-# backfill their details, and delete idle guest accounts. Needs the repo
+# Monthly: seed new English and Korean releases (upserts, so no duplicates)
+# and backfill their details. Guest cleanup runs weekly in
+# weekly-maintenance.yml. Needs the repo
 # secrets TMDB_READ_ACCESS_TOKEN, OPENAI_API_KEY, SUPABASE_URL, and
 # SUPABASE_SECRET_KEY.
 
@@ -38,13 +39,3 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node backfill_details.ts
-      - name: Delete guest accounts idle for 30 days
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: |
-          curl -sf -X POST "$SUPABASE_URL/rest/v1/rpc/delete_stale_guests" \
-            -H "apikey: $SUPABASE_SECRET_KEY" \
-            -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}' | xargs -I{} echo "deleted {} guest accounts"

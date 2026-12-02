@@ -1,0 +1,32 @@
+name: Weekly maintenance
+# Deletes guest accounts with no session activity for 30 days. The call also
+# counts as database activity, so the free Supabase project is never idle
+# long enough to pause (7 days). Needs the repo secrets SUPABASE_URL and
+# SUPABASE_SECRET_KEY.
+on:
+  schedule:
+    - cron: "0 7 * * 1" # Mondays, 07:00 UTC
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: weekly-maintenance
+  cancel-in-progress: false
+
+jobs:
+  guests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete guest accounts idle for 30 days
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          removed="$(curl -sSf --max-time 30 -X POST "$SUPABASE_URL/rest/v1/rpc/delete_stale_guests" \
+            -H "apikey: $SUPABASE_SECRET_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')"
+          echo "deleted $removed guest accounts"

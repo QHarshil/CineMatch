@@ -48,6 +48,14 @@ gcloud functions deploy cinematch-billing-killswitch \
   --set-env-vars "GCP_PROJECT_ID=$PROJECT_ID,COST_CEILING=$COST_CEILING" \
   --no-allow-unauthenticated
 
+# The trigger delivers events as RUNTIME_SA. Without invoker on the function,
+# every alert is rejected with 403 and billing is never detached.
+gcloud run services add-iam-policy-binding cinematch-billing-killswitch \
+  --region "$REGION" \
+  --member "serviceAccount:$RUNTIME_SA" \
+  --role roles/run.invoker >/dev/null
+echo "granted roles/run.invoker on the function to $RUNTIME_SA"
+
 # 4. Budget wired to the topic (Console fallback if the CLI form is unavailable)
 if gcloud billing budgets create \
   --billing-account "$BILLING_ACCT" \

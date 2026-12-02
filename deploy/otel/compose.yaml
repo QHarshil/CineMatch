@@ -1,0 +1,20 @@
+# Local trace stack for the assistant. Start it from the repo root:
+#   docker compose -f deploy/otel/compose.yaml up -d
+# then run the backend with TRACE_EXPORTER=otlp and
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318. Jaeger's UI is at
+# http://localhost:16686, and the raw spans and metrics land in out/ as
+# OTLP JSON lines for scripts to read. Ports bind to localhost only.
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes:
+      - ./collector.yaml:/etc/otelcol/collector.yaml:ro
+      - ./out:/out
+    ports:
+      - "127.0.0.1:4318:4318"
+    depends_on: [jaeger]
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"

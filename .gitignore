@@ -24,3 +24,4 @@ eval/data/*
 eval/models/
 eval/results/
 eval/ai/results/
+deploy/otel/out/

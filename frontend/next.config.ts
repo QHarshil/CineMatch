@@ -8,8 +8,8 @@ const devEval = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
 const cspDirectives = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${devEval}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   "img-src 'self' data: https://image.tmdb.org",
   `connect-src 'self' https://*.supabase.co wss://*.supabase.co ${API_BASE}`,
   "frame-ancestors 'none'",

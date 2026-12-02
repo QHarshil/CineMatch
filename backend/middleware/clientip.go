@@ -14,16 +14,27 @@ import (
 // entry, which would let a caller choose their own rate-limit key. Behind
 // Cloud Run set trustedHops to 1 (Google's front end appends the client IP);
 // with 0 the header is ignored and the socket address is used.
-func ClientIP(trustedHops int) func(http.Handler) http.Handler {
+//
+// header names a request header that carries the client IP and wins when it
+// holds a valid IP. Set it only when one proxy can reach the service and
+// overwrites that header on every request, as the edge Worker does with
+// X-Client-IP in front of an IAM-only Cloud Run service. On a public service
+// any caller could forge it. Empty disables it.
+func ClientIP(trustedHops int, header string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.RemoteAddr = clientIP(r, trustedHops)
+			r.RemoteAddr = clientIP(r, trustedHops, header)
 			next.ServeHTTP(w, r)
 		})
 	}
 }
 
-func clientIP(r *http.Request, trustedHops int) string {
+func clientIP(r *http.Request, trustedHops int, header string) string {
+	if header != "" {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(header))); ip != nil {
+			return ip.String()
+		}
+	}
 	if trustedHops > 0 {
 		var hops []string
 		for _, header := range r.Header.Values("X-Forwarded-For") {

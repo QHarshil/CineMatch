@@ -35,6 +35,7 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `ASSISTANT_GUEST_DAILY_RUNS` | no | `8` for guest (anonymous) sessions, which anyone can create |
 | `ASSISTANT_IP_DAILY_RUNS` | no | `20` per network across all its accounts |
 | `TRUSTED_PROXY_HOPS` | no | `0` (ignore `X-Forwarded-For`); Cloud Run sets `1` |
+| `CLIENT_IP_HEADER` | no | - (header holding the client IP; set `X-Client-IP` only on an IAM-only service behind the edge Worker, since any caller can forge it on a public one) |
 | `ASSISTANT_DAILY_RUNS` | no | `1000` model-backed runs per UTC day across all users |
 | `ASSISTANT_DAILY_TOKENS` | no | `2000000` model tokens per UTC day across all users |
 
@@ -240,7 +241,7 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 **Middleware stack.** Global middleware runs in this order:
 
 1. `RequestID` - assigns a unique ID for log correlation
-2. `ClientIP` - takes the client IP from the last `TRUSTED_PROXY_HOPS` entry of `X-Forwarded-For`, the one Cloud Run appends. chi's `RealIP` trusted the first entry, which clients can forge to pick their own rate-limit key
+2. `ClientIP` - takes the client IP from `CLIENT_IP_HEADER` when set (the edge Worker writes `X-Client-IP` from `CF-Connecting-IP`), otherwise from the last `TRUSTED_PROXY_HOPS` entry of `X-Forwarded-For`, the one Cloud Run appends. chi's `RealIP` trusted the first entry, which clients can forge to pick their own rate-limit key
 3. `CORSHandler` - reads `ALLOWED_ORIGINS`, allows GET/POST/PUT/DELETE/OPTIONS
 4. `RateLimiter` - global 60 req/min per IP
 5. `StructuredLogger` - JSON log per request: method, path, status, latency_ms, bytes, request_id, remote_addr

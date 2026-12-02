@@ -118,8 +118,9 @@ func main() {
 	// before the logger so a flood of rejected requests writes no log lines.
 	// Recoverer sits inside the logger so a panic is logged as a 500.
 	// Cloud Run sets TRUSTED_PROXY_HOPS=1; locally the header is ignored.
+	// CLIENT_IP_HEADER is set only on IAM-only services behind the edge Worker.
 	r.Use(middleware.RequestID)
-	r.Use(custommw.ClientIP(envInt("TRUSTED_PROXY_HOPS", 0)))
+	r.Use(custommw.ClientIP(envInt("TRUSTED_PROXY_HOPS", 0), os.Getenv("CLIENT_IP_HEADER")))
 	r.Use(custommw.CORSHandler(custommw.ParseOrigins(os.Getenv("ALLOWED_ORIGINS"))))
 	r.Use(custommw.RateLimiter(envInt("RATE_LIMIT_RPM", 60)))
 	r.Use(custommw.StructuredLogger())

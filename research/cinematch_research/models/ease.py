@@ -111,3 +111,12 @@ def select_lambda(
     scores = {float(l2): float(validation_score(float(l2))) for l2 in lambdas}
     best = max(scores, key=lambda l2: (scores[l2], -list(scores).index(l2)))
     return best, scores
+
+
+def is_interior(lambdas: Sequence[float], selected: float) -> bool:
+    """Whether ``selected`` lies strictly inside the grid's range.
+
+    A pick at either end means the best strength may lie outside the grid,
+    so the grid should be widened before the test run is trusted.
+    """
+    return min(lambdas) < selected < max(lambdas)

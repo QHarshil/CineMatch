@@ -78,8 +78,10 @@ Coverage is reported without an interval. It counts distinct titles across users
 ## Models
 
 - **Popularity:** positives in the 365 days before the cutoff, the same list for every user. Ties fall back to all-time positives.
-- **EASE:** closed-form item-item weights, `B = I - P / diag(P)` with `P = (XᵀX + λI)⁻¹` and a zero diagonal, solved in float32 with a Cholesky factorisation. λ is picked from {100, 250, 500, 1000, 2000} by validation NDCG@10.
+- **EASE:** closed-form item-item weights, `B = I - P / diag(P)` with `P = (XᵀX + λI)⁻¹` and a zero diagonal, solved in float32 with a Cholesky factorisation. λ is picked by validation NDCG@10 from 1 to 2,000 on ucm and from 10 to 32,000 on u20k (see `configs/`).
 - **EASE top-20:** EASE with each title's 20 largest outgoing weights kept, the form that will be served. Its λ is picked separately on the same grid.
+
+Each result file records whether a pick lies inside its grid (`tuning.<model>.interior`), and the harness warns when it does not. `tests/test_harness.py` fails if a committed result picked a value at either end of its grid, or came from a grid other than the one its config holds now.
 
 Each config in `configs/` fixes the universe, masking, split dates, model grid and seed. One run tunes on 2022, refits on everything before 2023, ranks the top 50 for every test user and writes `results/<config>-<date>.json` with metrics per slice, paired differences, the regime summary, the git commit, the hardware, the runtime and the peak memory.
 
@@ -100,23 +102,23 @@ Test window metrics. Recall and NDCG show 95% user-bootstrap intervals; coverage
 | Config | Slice | Users | Model | Recall@10 | NDCG@10 | Recall@50 | Coverage@10 | Pop. pct@10 |
 |---|---|---|---|---|---|---|---|---|
 | ucm | main | 4,126 | Popularity | 0.214 [0.206, 0.223] | 0.162 [0.156, 0.169] | 0.460 [0.449, 0.471] | 0.433 | 77.9 |
-| ucm | main | 4,126 | EASE | 0.209 [0.200, 0.218] | 0.174 [0.167, 0.181] | 0.468 [0.457, 0.478] | 0.727 | 79.2 |
-| ucm | main | 4,126 | EASE top-20 | 0.197 [0.189, 0.206] | 0.164 [0.157, 0.171] | 0.441 [0.431, 0.451] | 0.687 | 82.5 |
+| ucm | main | 4,126 | EASE | 0.210 [0.201, 0.218] | 0.174 [0.167, 0.181] | 0.467 [0.456, 0.477] | 0.739 | 79.0 |
+| ucm | main | 4,126 | EASE top-20 | 0.197 [0.188, 0.206] | 0.164 [0.158, 0.172] | 0.440 [0.429, 0.450] | 0.718 | 82.2 |
 | ucm | onboarding | 3,303 | Popularity | 0.291 [0.283, 0.299] | 0.303 [0.295, 0.312] | 0.433 [0.426, 0.439] | 0.027 | 83.1 |
-| ucm | onboarding | 3,303 | EASE | 0.359 [0.351, 0.368] | 0.374 [0.364, 0.382] | 0.474 [0.467, 0.480] | 0.619 | 89.9 |
-| ucm | onboarding | 3,303 | EASE top-20 | 0.354 [0.346, 0.363] | 0.369 [0.360, 0.378] | 0.455 [0.448, 0.461] | 0.595 | 90.1 |
+| ucm | onboarding | 3,303 | EASE | 0.359 [0.350, 0.367] | 0.374 [0.364, 0.382] | 0.473 [0.466, 0.480] | 0.626 | 89.9 |
+| ucm | onboarding | 3,303 | EASE top-20 | 0.350 [0.342, 0.358] | 0.365 [0.356, 0.374] | 0.453 [0.447, 0.460] | 0.610 | 90.0 |
 | ucm | cold | 1,520 | Popularity | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.414 | 79.5 |
-| ucm | cold | 1,520 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.707 | 74.7 |
-| ucm | cold | 1,520 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.658 | 78.8 |
+| ucm | cold | 1,520 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.721 | 74.5 |
+| ucm | cold | 1,520 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.696 | 78.5 |
 | ucm-masked | main | 4,126 | Popularity | 0.154 [0.147, 0.162] | 0.126 [0.120, 0.133] | 0.363 [0.353, 0.373] | 0.471 | 89.5 |
 | ucm-masked | main | 4,126 | EASE | 0.197 [0.189, 0.206] | 0.166 [0.159, 0.173] | 0.410 [0.400, 0.421] | 0.703 | 80.6 |
-| ucm-masked | main | 4,126 | EASE top-20 | 0.189 [0.181, 0.198] | 0.158 [0.152, 0.165] | 0.400 [0.389, 0.410] | 0.673 | 83.7 |
+| ucm-masked | main | 4,126 | EASE top-20 | 0.189 [0.181, 0.198] | 0.158 [0.152, 0.165] | 0.400 [0.389, 0.410] | 0.683 | 83.6 |
 | ucm-masked | onboarding | 3,303 | Popularity | 0.330 [0.321, 0.339] | 0.339 [0.329, 0.348] | 0.445 [0.439, 0.452] | 0.027 | 95.5 |
 | ucm-masked | onboarding | 3,303 | EASE | 0.357 [0.349, 0.366] | 0.372 [0.363, 0.381] | 0.470 [0.464, 0.478] | 0.594 | 90.8 |
-| ucm-masked | onboarding | 3,303 | EASE top-20 | 0.353 [0.345, 0.362] | 0.368 [0.359, 0.377] | 0.450 [0.444, 0.457] | 0.574 | 90.9 |
+| ucm-masked | onboarding | 3,303 | EASE top-20 | 0.353 [0.345, 0.362] | 0.368 [0.359, 0.377] | 0.450 [0.444, 0.457] | 0.585 | 90.9 |
 | ucm-masked | cold | 2,653 | Popularity | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.457 | 89.1 |
 | ucm-masked | cold | 2,653 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.691 | 78.6 |
-| ucm-masked | cold | 2,653 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.662 | 82.0 |
+| ucm-masked | cold | 2,653 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.669 | 81.8 |
 | u20k | main | 5,130 | Popularity | 0.108 [0.103, 0.113] | 0.099 [0.095, 0.103] | 0.173 [0.167, 0.180] | 0.014 | 97.0 |
 | u20k | main | 5,130 | EASE | 0.114 [0.109, 0.118] | 0.110 [0.105, 0.114] | 0.190 [0.185, 0.197] | 0.119 | 95.8 |
 | u20k | main | 5,130 | EASE top-20 | 0.108 [0.103, 0.113] | 0.105 [0.100, 0.109] | 0.183 [0.176, 0.188] | 0.129 | 95.5 |
@@ -127,29 +129,30 @@ Test window metrics. Recall and NDCG show 95% user-bootstrap intervals; coverage
 | u20k | cold | 1,866 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.092 | 94.4 |
 | u20k | cold | 1,866 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.099 | 94.3 |
 | u20k-masked | main | 5,130 | Popularity | 0.085 [0.081, 0.090] | 0.082 [0.078, 0.086] | 0.141 [0.136, 0.147] | 0.016 | 99.4 |
-| u20k-masked | main | 5,130 | EASE | 0.106 [0.102, 0.111] | 0.102 [0.098, 0.107] | 0.172 [0.166, 0.178] | 0.111 | 96.8 |
+| u20k-masked | main | 5,130 | EASE | 0.107 [0.102, 0.112] | 0.104 [0.099, 0.108] | 0.177 [0.171, 0.183] | 0.079 | 98.0 |
 | u20k-masked | main | 5,130 | EASE top-20 | 0.101 [0.096, 0.106] | 0.097 [0.093, 0.101] | 0.166 [0.160, 0.172] | 0.131 | 95.9 |
 | u20k-masked | onboarding | 3,405 | Popularity | 0.331 [0.322, 0.340] | 0.344 [0.334, 0.353] | 0.321 [0.315, 0.327] | 0.001 | 99.8 |
-| u20k-masked | onboarding | 3,405 | EASE | 0.345 [0.338, 0.353] | 0.369 [0.361, 0.378] | 0.326 [0.320, 0.332] | 0.067 | 99.1 |
+| u20k-masked | onboarding | 3,405 | EASE | 0.347 [0.339, 0.356] | 0.368 [0.359, 0.376] | 0.338 [0.332, 0.344] | 0.054 | 99.3 |
 | u20k-masked | onboarding | 3,405 | EASE top-20 | 0.339 [0.331, 0.347] | 0.364 [0.356, 0.372] | 0.300 [0.294, 0.306] | 0.079 | 98.8 |
 | u20k-masked | cold | 3,573 | Popularity | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.016 | 99.4 |
-| u20k-masked | cold | 3,573 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.103 | 96.4 |
+| u20k-masked | cold | 3,573 | EASE | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.075 | 97.8 |
 | u20k-masked | cold | 3,573 | EASE top-20 | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.000 [0.000, 0.000] | 0.121 | 95.4 |
 
 | Config | Items | Training users | Interactions | Density | Median history | Main targets | Cold targets | Lambda (EASE / top-20) |
 |---|---|---|---|---|---|---|---|---|
-| ucm | 556 | 157,428 | 4,295,251 | 0.0491 | 50 | 25,206 | 2,927 (11.6%) | 100 / 100 |
-| ucm-masked | 556 | 157,410 | 4,279,557 | 0.0489 | 50 | 25,206 | 6,490 (25.7%) | 100 / 100 |
+| ucm | 556 | 157,428 | 4,295,251 | 0.0491 | 50 | 25,206 | 2,927 (11.6%) | 50 / 2 |
+| ucm-masked | 556 | 157,410 | 4,279,557 | 0.0489 | 50 | 25,206 | 6,490 (25.7%) | 100 / 25 |
 | u20k | 20,102 | 195,527 | 15,472,051 | 0.0039 | 50 | 86,787 | 4,586 (5.3%) | 1000 / 100 |
-| u20k-masked | 20,102 | 195,525 | 15,439,072 | 0.0039 | 50 | 86,787 | 14,860 (17.1%) | 2000 / 100 |
+| u20k-masked | 20,102 | 195,525 | 15,439,072 | 0.0039 | 50 | 86,787 | 14,860 (17.1%) | 16000 / 100 |
 
-Runtime and peak memory per config: ucm 5s / 3.4 GB, ucm-masked 5s / 3.4 GB, u20k 128s / 7.6 GB, u20k-masked 127s / 7.8 GB.
+Runtime and peak memory per config: ucm 6s / 3.4 GB, ucm-masked 6s / 3.4 GB, u20k 210s / 9.0 GB, u20k-masked 216s / 10.0 GB.
 <!-- results:end -->
 
 Reading the tables:
 - Recall@k divides by min(k, targets). u20k onboarding users average 80 targets, so their Recall@50 can come out below Recall@10.
 - Neither baseline can score a title with no positives before the cutoff, so the cold slice is zero by construction. It is the bar for content-based models.
-- λ sits on the edge of the grid for ucm (100), u20k-masked (2000) and every top-20 run (100).
+- Every λ is inside its grid. On ucm, validation NDCG@10 moves by less than 0.001 between λ = 1 and λ = 250. The median ucm title has about 2,700 positives on the Gram diagonal, so a small penalty barely changes the solve, and the ucm picks (50 for EASE, 2 for top-20) are weakly identified. Against the old λ = 100, main-slice test metrics move by at most 0.001 and top-20 onboarding NDCG@10 drops from 0.369 to 0.365, inside both intervals.
+- On u20k, EASE peaks at λ = 1,000 and top-20 at 100, as before. u20k-masked EASE now peaks at 16,000, past the old cap of 2,000. Its main-slice NDCG@10 rises from 0.102 to 0.104, while coverage@10 falls from 0.111 to 0.079 and the popularity percentile rises from 96.8 to 98.0. A large λ pulls EASE towards raw co-occurrence counts, which favour popular titles.
 
 ## License
 

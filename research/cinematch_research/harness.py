@@ -50,6 +50,7 @@ from cinematch_research.models.ease import (
     EaseModel,
     ease_weights,
     gram_matrix,
+    is_interior,
     prune_to_top_neighbors,
     select_lambda,
 )
@@ -257,8 +258,16 @@ def tune_ease(phase_split: PhaseSplit, config: ExperimentConfig) -> dict:
         best, _ = select_lambda(
             grid, lambda l2: validation[variant][l2][SELECTION_METRIC]
         )
+        interior = is_interior(grid, best)
+        if not interior:
+            print(
+                f"warning: {config.name} {variant} picked lambda {best:g} at the "
+                f"edge of its grid {min(grid):g} to {max(grid):g}",
+                file=sys.stderr,
+            )
         tuning[variant] = {
             "selected_lambda": best,
+            "interior": interior,
             "validation": {str(l2): validation[variant][l2] for l2 in grid},
         }
     return tuning
@@ -382,11 +391,16 @@ def hardware_report() -> dict:
     }
 
 
+CODE_PATHS = ("research/cinematch_research", "research/configs")
+
+
 def git_state() -> dict:
-    """Current commit, and whether the package or configs differ from it.
+    """Current commit, the tree ids of the code, and whether the code differs.
 
     Result files are left out of the check, so earlier runs in the same
-    session do not mark later ones as dirty.
+    session do not mark later ones as dirty. The tree ids stay valid when a
+    results file is added to the commit afterwards: any commit whose package
+    and configs have these ids ran the same code.
     """
 
     def git(*args: str) -> str:
@@ -400,15 +414,8 @@ def git_state() -> dict:
 
     return {
         "commit": git("rev-parse", "HEAD"),
-        "code_dirty": bool(
-            git(
-                "status",
-                "--porcelain",
-                "--",
-                "research/cinematch_research",
-                "research/configs",
-            )
-        ),
+        "code_trees": {path: git("rev-parse", f"HEAD:{path}") for path in CODE_PATHS},
+        "code_dirty": bool(git("status", "--porcelain", "--", *CODE_PATHS)),
     }
 
 

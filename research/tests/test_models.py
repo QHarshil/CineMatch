@@ -8,6 +8,7 @@ from cinematch_research.models.ease import (
     EaseModel,
     ease_weights,
     gram_matrix,
+    is_interior,
     prune_to_top_neighbors,
     select_lambda,
 )
@@ -89,6 +90,15 @@ def test_select_lambda_picks_the_best_validation_score():
     best, scores = select_lambda(validation, validation.__getitem__)
     assert best == 250.0
     assert scores == validation
+
+
+def test_is_interior_flags_picks_at_either_end_of_the_grid():
+    grid = (10.0, 50.0, 100.0)
+    assert is_interior(grid, 50.0)
+    assert not is_interior(grid, 10.0)
+    assert not is_interior(grid, 100.0)
+    # Grid order does not matter.
+    assert not is_interior((100.0, 10.0, 50.0), 100.0)
 
 
 def test_popularity_counts_only_the_last_year_before_the_cutoff():

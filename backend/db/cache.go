@@ -21,17 +21,21 @@ type PopularMoviesCache struct {
 	source PopularLister
 }
 
-// NewPopularMoviesCache loads the cache once so it is warm on startup, then
-// refreshes it every refreshInterval until ctx is done.
+// NewPopularMoviesCache loads the cache in the background, so a cold start
+// can listen at once instead of waiting up to 10 seconds on Supabase, then
+// refreshes it every refreshInterval until ctx is done. Get returns nil until
+// the first load succeeds, which callers already treat as no fallback.
 func NewPopularMoviesCache(ctx context.Context, source PopularLister, refreshInterval time.Duration) *PopularMoviesCache {
 	c := &PopularMoviesCache{source: source}
-	c.refresh(ctx)
-	go c.backgroundRefresh(ctx, refreshInterval)
+	go func() {
+		c.refresh(ctx)
+		c.backgroundRefresh(ctx, refreshInterval)
+	}()
 	return c
 }
 
-// Get returns the cached popular movies. Returns nil if the cache is empty
-// (only happens if the initial load also failed).
+// Get returns the cached popular movies, or nil before the first successful
+// load.
 func (c *PopularMoviesCache) Get() []Movie {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

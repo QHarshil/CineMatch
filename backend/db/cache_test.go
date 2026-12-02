@@ -47,7 +47,7 @@ func TestPopularMoviesCache(t *testing.T) {
 
 	cache := NewPopularMoviesCache(ctx, lister, 10*time.Millisecond)
 	if cache.Get() != nil {
-		t.Fatal("a failed first load should leave the cache empty")
+		t.Fatal("the cache should start empty")
 	}
 
 	deadline := time.Now().Add(time.Second)
@@ -72,5 +72,42 @@ func TestPopularMoviesCache(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	if n := lister.callCount(); n != stopped {
 		t.Errorf("refreshed %d more times after the context ended", n-stopped)
+	}
+}
+
+// blockingLister holds every ListMovies call until released.
+type blockingLister struct{ release chan struct{} }
+
+func (l blockingLister) ListMovies(ctx context.Context, _, _ int) ([]Movie, error) {
+	select {
+	case <-l.release:
+		return []Movie{{ID: "m1", Title: "Arrival"}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestNewPopularMoviesCacheDoesNotWaitForTheFirstLoad(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lister := blockingLister{release: make(chan struct{})}
+
+	returned := make(chan *PopularMoviesCache, 1)
+	go func() { returned <- NewPopularMoviesCache(ctx, lister, time.Hour) }()
+	var cache *PopularMoviesCache
+	select {
+	case cache = <-returned:
+	case <-time.After(time.Second):
+		close(lister.release)
+		t.Fatal("the constructor waited for Supabase")
+	}
+
+	close(lister.release)
+	deadline := time.Now().Add(time.Second)
+	for cache.Get() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := cache.Get(); len(got) != 1 {
+		t.Fatalf("after the background load the cache holds %+v", got)
 	}
 }

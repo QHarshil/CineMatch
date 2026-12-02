@@ -116,7 +116,20 @@ Enable it in the Supabase dashboard under Authentication > Sign In / Providers >
 "Allow anonymous sign-ins". Migration `0009_guest_users.sql` must be applied
 first so guests do not collide on `email_hash`. Guests get
 `ASSISTANT_GUEST_DAILY_RUNS` (default 8). Supabase rate-limits anonymous
-sign-ins per IP, and the global caps bound total spend.
+sign-ins per IP (30 an hour by default; lower it under Authentication > Rate
+Limits), and the global caps bound total spend.
+
+Sign-in is protected by Cloudflare Turnstile, which is free:
+
+1. Create a Turnstile widget for the site's domain in the Cloudflare dashboard.
+2. Set its site key as `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in Vercel and deploy
+   the frontend.
+3. In Supabase, under Authentication > Bot and Abuse Protection, enable CAPTCHA
+   protection with Turnstile and the widget's secret key.
+
+Supabase checks the token only after step 3. Until then anyone with the anon
+key can create guests through `/auth/v1/signup`. Doing step 3 before step 2
+breaks sign-in until the frontend is live.
 
 For magic links to return to the page that asked for sign-in, the Supabase
 redirect allow list needs a wildcard entry such as
@@ -124,9 +137,18 @@ redirect allow list needs a wildcard entry such as
 
 ### Order matters
 
-The frontend calls `/discover` and `/assistant`, so deploy the backend (and
-apply migrations `0004` through `0011`) before the frontend build that uses
-them goes live.
+Apply migrations in number order, each before the code that uses it. On the
+current release three steps depend on each other:
+
+- `0013` closes `movies.embedding` to the browser. A frontend built before it
+  reads that column for similar titles, which then come back empty, so deploy
+  the frontend right after applying it.
+- `0014` and `0015` add the functions the new backend calls
+  (`refresh_user_embedding`, `match_movies_for_user`, and the reservation's
+  global caps). Apply both before deploying the backend. The backend that is
+  live now keeps working against them.
+- Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
+  Supabase (see Guest sessions).
 
 Moving a public deployment behind the Worker:
 
@@ -160,6 +182,21 @@ browser is allowed to call the Worker once this is set and rebuilt.
    a result list confirms the backend is reachable.
 2. Sign in, like a few movies, open For You. A personalized list confirms the
    full two-stage path (retrieval, then ranker) is live.
+
+## Catalog refresh
+
+`refresh-catalog.yml` adds new releases on the 1st of each month.
+`/movie/[id]` pages are built at deploy time, so a new title's page is a 404
+until the next production build. The workflow's last step requests that build
+through a Vercel deploy hook stored as the `VERCEL_DEPLOY_HOOK` repo secret.
+Deploy hooks need the Vercel project connected to its Git repository. Without
+the secret the step only warns, and a manual `vercel --prod` from the repo root
+publishes the new pages.
+
+`maintenance.yml` deletes stale guests twice a week, which also keeps the free
+Supabase project from pausing. GitHub disables scheduled workflows in a public
+repository after 60 days without activity, so re-enable it from the Actions
+tab after a quiet period.
 
 ## Keeping it warm
 

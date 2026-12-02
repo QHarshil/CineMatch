@@ -13,7 +13,8 @@ export const metadata = {
 
 async function fetchBrowseData(db: SupabaseClient) {
   const [genres, firstPage] = await Promise.all([
-    catalogGenres(db),
+    // Browsing works without genre chips, so a failed genre read does not fail the page.
+    catalogGenres(db).catch(() => []),
     browseTitles(db, { sort: "popular", offset: 0, limit: BROWSE_PAGE_SIZE }),
   ]);
   return { genres, firstPage };

@@ -104,9 +104,9 @@ export function browseTitles(
   return rows(query);
 }
 
-export async function catalogGenres(db: SupabaseClient): Promise<string[]> {
-  const genreRows = await rows<{ genres: string[] | null }>(db.from("movies").select("genres"));
-  return [...new Set(genreRows.flatMap((r) => r.genres ?? []))].sort();
+/** Every genre in the catalog, distinct and sorted by the catalog_genres RPC. */
+export function catalogGenres(db: SupabaseClient): Promise<string[]> {
+  return rows(db.rpc("catalog_genres"));
 }
 
 /** Titles sharing any of the genres, best rated first. Drives the signed-out demo profiles. */

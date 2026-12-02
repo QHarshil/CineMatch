@@ -51,9 +51,10 @@ const has = (calls: Call[], method: string, ...args: unknown[]) =>
   calls.some(([m, ...a]) => m === method && JSON.stringify(a) === JSON.stringify(args));
 
 describe("catalog", () => {
-  it("lists each genre once, sorted", async () => {
-    const { db } = fakeClient(() => [{ genres: ["Drama", "Crime"] }, { genres: ["Crime"] }, { genres: null }]);
+  it("reads the genre list from the catalog_genres RPC", async () => {
+    const { db, queries } = fakeClient((table) => (table === "rpc:catalog_genres" ? ["Crime", "Drama"] : []));
     expect(await catalogGenres(db)).toEqual(["Crime", "Drama"]);
+    expect(queries.map((q) => q.table)).toEqual(["rpc:catalog_genres"]);
   });
 
   it("filters browse pages by genre only when one is chosen", async () => {

@@ -11,7 +11,8 @@ vi.mock("@/lib/supabase-browser", () => ({
 }));
 
 vi.mock("@/lib/supabase-public", () => ({
-  readCatalog: (read: (db: unknown) => Promise<unknown>) => read(supabaseStub([arrival, darkSeries])),
+  readCatalog: (read: (db: unknown) => Promise<unknown>) =>
+    read(supabaseStub([arrival, darkSeries], ["Drama", "Mystery"])),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -22,10 +23,11 @@ vi.mock("@/lib/api", () => ({
 }));
 
 describe("BrowsePage", () => {
-  it("prerenders the first catalog page", async () => {
+  it("prerenders the first catalog page with genres from the RPC", async () => {
     render(await BrowsePage());
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Browse");
+    expect(screen.getByRole("button", { name: "Mystery" })).toBeInTheDocument();
     expect(screen.getByText("Arrival")).toBeInTheDocument();
     expect(screen.getByText("Dark")).toBeInTheDocument();
   });

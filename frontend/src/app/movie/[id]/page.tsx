@@ -50,7 +50,15 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
     <div className="-mt-16">
       <div className="relative h-[55vh] min-h-[400px] w-full overflow-hidden">
         {backdropUrl ? (
-          <Image src={backdropUrl} alt="" fill sizes="100vw" className="object-cover" priority />
+          <Image
+            src={backdropUrl}
+            alt=""
+            fill
+            sizes="100vw"
+            className="object-cover"
+            loading="eager"
+            fetchPriority="high"
+          />
         ) : (
           <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-background to-background" />
         )}
@@ -69,7 +77,7 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
                 fill
                 sizes="(min-width: 640px) 256px, 160px"
                 className="object-cover"
-                priority
+                loading="eager"
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No poster</div>

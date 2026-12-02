@@ -8,10 +8,11 @@ afterEach(cleanup);
 // next/image needs the Next runtime for its loader; a plain img is enough to
 // assert on alt text and src in jsdom.
 vi.mock("next/image", () => ({
-  default: (props: ImgHTMLAttributes<HTMLImageElement> & { fill?: boolean; priority?: boolean }) => {
+  default: (props: ImgHTMLAttributes<HTMLImageElement> & { fill?: boolean; priority?: boolean; preload?: boolean }) => {
     const imgProps = { ...props };
     delete imgProps.fill;
     delete imgProps.priority;
+    delete imgProps.preload;
     return createElement("img", imgProps);
   },
 }));

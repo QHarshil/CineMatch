@@ -29,6 +29,9 @@ const RETRIEVAL_NOTES: Record<RetrievalMode, string> = {
 const GRID_CARD_SIZES =
   "(min-width: 1280px) 228px, (min-width: 1024px) calc(20vw - 29px), (min-width: 768px) calc(25vw - 23px), (min-width: 640px) calc(33.3vw - 24px), calc(50vw - 26px)";
 
+// One row at five columns, two rows on a phone: the posters a first paint shows.
+const ABOVE_FOLD_CARDS = 5;
+
 interface BrowseContentProps {
   genres: string[];
   /** The first page of popular titles, prerendered with the page. */
@@ -212,8 +215,8 @@ export function BrowseContent({ genres, initialTitles, searchQuery }: BrowseCont
       {!loading && movies.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {movies.map((movie) => (
-              <MovieCard key={movie.id} movie={movie} sizes={GRID_CARD_SIZES} />
+            {movies.map((movie, index) => (
+              <MovieCard key={movie.id} movie={movie} sizes={GRID_CARD_SIZES} aboveFold={index < ABOVE_FOLD_CARDS} />
             ))}
           </div>
 

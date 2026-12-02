@@ -27,4 +27,13 @@ describe("MovieCard", () => {
     rerender(<MovieCard movie={arrival} sizes="180px" matchScore={0.5} />);
     expect(screen.queryByText(/% match/)).not.toBeInTheDocument();
   });
+
+  it("loads above-the-fold posters eagerly at high priority", () => {
+    const { rerender } = render(<MovieCard movie={arrival} sizes="180px" aboveFold />);
+    expect(screen.getByRole("img")).toHaveAttribute("loading", "eager");
+    expect(screen.getByRole("img")).toHaveAttribute("fetchpriority", "high");
+
+    rerender(<MovieCard movie={arrival} sizes="180px" />);
+    expect(screen.getByRole("img")).toHaveAttribute("loading", "lazy");
+  });
 });

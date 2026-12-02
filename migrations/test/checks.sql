@@ -20,6 +20,60 @@ begin
 exception when insufficient_privilege then null;
 end $$;
 
+-- embedding_model stays out of the client column grants, and adding it left
+-- the 0013 grants as they were.
+reset role;
+do $$
+declare
+  client text;
+  col text;
+begin
+  foreach client in array array['anon', 'authenticated'] loop
+    if has_column_privilege(client, 'public.movies', 'embedding_model', 'select') then
+      raise exception '% can read movies.embedding_model', client;
+    end if;
+    foreach col in array array['id', 'tmdb_id', 'media_type', 'title', 'overview', 'genres', 'release_year',
+      'poster_path', 'backdrop_path', 'vote_average', 'popularity', 'runtime', 'original_language', 'created_at'] loop
+      if not has_column_privilege(client, 'public.movies', col, 'select') then
+        raise exception '% lost select on movies.%', client, col;
+      end if;
+    end loop;
+  end loop;
+  if (select data_type from information_schema.columns
+      where table_schema = 'public' and table_name = 'movies' and column_name = 'embedding_model') <> 'text' then
+    raise exception 'movies.embedding_model is not text';
+  end if;
+end $$;
+set role anon;
+do $$
+begin
+  perform embedding_model from public.movies limit 1;
+  raise exception 'anon read movies.embedding_model';
+exception when insufficient_privilege then null;
+end $$;
+set role authenticated;
+do $$
+begin
+  perform embedding_model from public.movies limit 1;
+  raise exception 'authenticated read movies.embedding_model';
+exception when insufficient_privilege then null;
+end $$;
+
+-- The re-embed's filter, embedding_model.is.null or embedding_model.neq.<model>
+-- in PostgREST, picks every row not on the current model, including rows from
+-- before 0016, so a restart skips only finished rows.
+set role service_role;
+do $$
+declare
+  pending integer[];
+begin
+  select array_agg(tmdb_id order by tmdb_id) into pending from public.movies
+  where embedding_model is null or embedding_model <> 'gemini-embedding-001';
+  if pending is distinct from (select array_agg(g) from generate_series(31, 40) g) then
+    raise exception 're-embed filter selected %', pending;
+  end if;
+end $$;
+
 -- similar_titles: seed excluded, nearest first, count clamped to 1..20.
 set role anon;
 do $$

@@ -37,6 +37,7 @@ type stubAssistantStore struct {
 	usage       db.AssistantUsage
 	usageErr    error
 	deny        string // "user" or "network" to refuse the reservation
+	modelTaken  bool   // a concurrent reservation took the last model slot
 	finishErr   error
 	reserved    []db.RunReservation
 	finished    map[string]db.AssistantRunResult
@@ -53,7 +54,9 @@ func (s *stubAssistantStore) ReserveAssistantRun(_ context.Context, r db.RunRese
 		return db.ReservationResult{}, s.usageErr
 	}
 	s.reserved = append(s.reserved, r)
-	return db.ReservationResult{Allowed: s.deny == "", Reason: s.deny, AssistantUsage: s.usage}, nil
+	// Same rule as reserve_assistant_run (migration 0015).
+	modelAllowed := s.usage.TotalRuns < r.GlobalRunLimit && s.usage.TotalTokens+r.TokenHold <= r.GlobalTokenLimit
+	return db.ReservationResult{Allowed: s.deny == "", Reason: s.deny, ModelAllowed: s.deny == "" && modelAllowed && !s.modelTaken, AssistantUsage: s.usage}, nil
 }
 
 func (s *stubAssistantStore) FinishAssistantRun(_ context.Context, runID string, result db.AssistantRunResult) error {
@@ -211,6 +214,20 @@ func TestRunAssistantDisablesTheModelPastTheGlobalBudget(t *testing.T) {
 		if !runner.gotReq.ModelDisabled {
 			t.Errorf("usage %+v should disable the model", usage)
 		}
+	}
+}
+
+// The reservation decides model access under a global lock. The handler must
+// follow it even when the usage it returned looks under the caps.
+func TestRunAssistantFollowsTheReservationsModelDecision(t *testing.T) {
+	runner := &stubRunner{model: "qwen3:8b", outcome: assistant.Outcome{Status: assistant.StatusFallback}}
+	store := &stubAssistantStore{modelTaken: true}
+	postAssistant(t, runner, store, `{"messages":[{"role":"user","content":"hi"}]}`, true)
+	if !runner.gotReq.ModelDisabled {
+		t.Error("the model ran although the reservation refused it")
+	}
+	if len(store.reserved) != 1 || store.reserved[0].GlobalRunLimit != 100 || store.reserved[0].GlobalTokenLimit != 50000 {
+		t.Errorf("reservation = %+v, want the global caps passed to the database", store.reserved)
 	}
 }
 

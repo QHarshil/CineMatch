@@ -154,4 +154,46 @@ begin
   end if;
 end $$;
 
+-- reserve_assistant_run decides model access under the global caps and holds
+-- a run's tokens only when it may call the model.
+do $$
+declare
+  uid uuid := '00000000-0000-0000-0000-0000000000a1';
+  since timestamptz := now() - interval '1 day';
+  res record;
+  rid uuid;
+begin
+  rid := gen_random_uuid();
+  select * into res from public.reserve_assistant_run(rid, uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 2, 50000);
+  if not res.allowed or not res.model_allowed then raise exception 'first run refused: %', res; end if;
+  if (select input_tokens from public.assistant_runs where id = rid) <> 24000 then raise exception 'model run did not hold its tokens'; end if;
+
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 2, 50000);
+  if not res.model_allowed then raise exception 'second run refused under both caps'; end if;
+
+  -- Two runs today: the run cap of 2 is reached. The run is still counted.
+  rid := gen_random_uuid();
+  select * into res from public.reserve_assistant_run(rid, uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 2, 50000);
+  if not res.allowed or res.model_allowed then raise exception 'run cap not applied: %', res; end if;
+  if (select input_tokens from public.assistant_runs where id = rid) <> 0 then raise exception 'a search-only run held tokens'; end if;
+
+  -- 48000 tokens held: another full hold does not fit under 50000, does under 72000.
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 100, 50000);
+  if res.model_allowed then raise exception 'token cap not applied'; end if;
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 100, 96000);
+  if not res.model_allowed then raise exception 'a run that fits the token cap was refused'; end if;
+
+  -- An older backend sends no global limits.
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000);
+  if not res.allowed or not res.model_allowed then raise exception 'call without global limits refused: %', res; end if;
+
+  -- Six runs today against a user limit of 7: one more, then refused without a row.
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 100, 1000000);
+  if not res.allowed then raise exception 'seventh run refused'; end if;
+  rid := gen_random_uuid();
+  select * into res from public.reserve_assistant_run(rid, uid, 'net-a', since, 7, 10, 'req', 'v1', 'm', 'sha', 2, 24000, 100, 1000000);
+  if res.allowed or res.reason <> 'user' or res.model_allowed then raise exception 'user limit not applied: %', res; end if;
+  if exists (select 1 from public.assistant_runs where id = rid) then raise exception 'a refused run was recorded'; end if;
+end $$;
+
 reset role;

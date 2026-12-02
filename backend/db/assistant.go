@@ -34,13 +34,20 @@ type RunReservation struct {
 	// TokenHold is counted against the global token cap until the run
 	// finishes, so runs in flight and runs whose final write failed count.
 	TokenHold int
+	// GlobalRunLimit and GlobalTokenLimit cap model-backed runs across all
+	// users. The reservation decides model access under one lock, so
+	// concurrent runs cannot all pass the check.
+	GlobalRunLimit   int
+	GlobalTokenLimit int
 }
 
-// ReservationResult says whether the run may start and the usage it saw.
-// Reason is "user" or "network" when a limit was reached.
+// ReservationResult says whether the run may start, whether it may call the
+// model, and the usage it saw. Reason is "user" or "network" when a limit was
+// reached.
 type ReservationResult struct {
-	Allowed bool   `json:"allowed"`
-	Reason  string `json:"reason"`
+	Allowed      bool   `json:"allowed"`
+	Reason       string `json:"reason"`
+	ModelAllowed bool   `json:"model_allowed"`
 	AssistantUsage
 }
 
@@ -61,6 +68,9 @@ func (c *SupabaseClient) ReserveAssistantRun(ctx context.Context, r RunReservati
 		"p_input_sha256":   r.InputSHA256,
 		"p_input_chars":    r.InputChars,
 		"p_token_hold":     r.TokenHold,
+		// Requires migration 0015; an older function rejects these arguments.
+		"p_global_run_limit":   r.GlobalRunLimit,
+		"p_global_token_limit": r.GlobalTokenLimit,
 	}
 	var rows []ReservationResult
 	if err := c.CallRPC(ctx, "reserve_assistant_run", payload, &rows); err != nil {

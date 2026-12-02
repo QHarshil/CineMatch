@@ -85,8 +85,10 @@ func (l AssistantLimits) runsFor(ctx context.Context) int {
 	return l.UserDailyRuns
 }
 
+// modelBudgetSpent mirrors the reservation's rule for the usage endpoint: the
+// model is available while a run is left and a full run's tokens still fit.
 func (l AssistantLimits) modelBudgetSpent(u db.AssistantUsage) bool {
-	return u.TotalRuns >= l.GlobalDailyRuns || u.TotalTokens >= l.GlobalDailyTokens
+	return u.TotalRuns >= l.GlobalDailyRuns || u.TotalTokens+assistant.MaxRunTokens > l.GlobalDailyTokens
 }
 
 type assistantRequestBody struct {
@@ -137,18 +139,20 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 		sum := sha256.Sum256([]byte(prompt))
 		runID := newRunID()
 		reservation, err := store.ReserveAssistantRun(r.Context(), db.RunReservation{
-			RunID:         runID,
-			UserID:        userID,
-			IPHash:        limits.ipHash(r),
-			Since:         dayStart,
-			UserLimit:     dailyRuns,
-			IPLimit:       limits.IPDailyRuns,
-			RequestID:     chimw.GetReqID(r.Context()),
-			PromptVersion: assistant.PromptVersion,
-			Model:         runner.ModelName(),
-			InputSHA256:   hex.EncodeToString(sum[:]),
-			InputChars:    len([]rune(prompt)),
-			TokenHold:     assistant.MaxRunTokens,
+			RunID:            runID,
+			UserID:           userID,
+			IPHash:           limits.ipHash(r),
+			Since:            dayStart,
+			UserLimit:        dailyRuns,
+			IPLimit:          limits.IPDailyRuns,
+			RequestID:        chimw.GetReqID(r.Context()),
+			PromptVersion:    assistant.PromptVersion,
+			Model:            runner.ModelName(),
+			InputSHA256:      hex.EncodeToString(sum[:]),
+			InputChars:       len([]rune(prompt)),
+			TokenHold:        assistant.MaxRunTokens,
+			GlobalRunLimit:   limits.GlobalDailyRuns,
+			GlobalTokenLimit: limits.GlobalDailyTokens,
 		})
 		if err != nil {
 			slog.Error("assistant run reservation failed", "error", err)
@@ -189,7 +193,7 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 		outcome := runner.Run(ctx, assistant.Request{
 			UserID:        userID,
 			Turns:         turns,
-			ModelDisabled: limits.modelBudgetSpent(usage),
+			ModelDisabled: !reservation.ModelAllowed,
 		}, emit)
 		latency := int(time.Since(started).Milliseconds())
 

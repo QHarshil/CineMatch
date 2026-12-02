@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/harshilc/cinematch-backend/db"
@@ -13,18 +14,31 @@ import (
 )
 
 func TestClarifyPolicyFileUsesKnownActionsAndFeatures(t *testing.T) {
-	p := defaultClarifyPolicy
-	if p.Version == "" || len(p.Version) > 40 {
-		t.Fatalf("version %q", p.Version)
+	if _, err := ParseClarifyPolicy(clarifyPolicyJSON); err != nil {
+		t.Fatal(err)
 	}
-	for action, weights := range p.Weights {
-		if !slices.Contains(clarifyActions, action) {
-			t.Errorf("unknown action %q", action)
+}
+
+func TestParseClarifyPolicyRejectsUnknownNames(t *testing.T) {
+	for name, raw := range map[string]string{
+		"no version":      `{"weights":{}}`,
+		"long version":    `{"version":"` + strings.Repeat("v", maxPolicyVersion+1) + `"}`,
+		"unknown action":  `{"version":"x","weights":{"wait":{"bias":1}}}`,
+		"unknown feature": `{"version":"x","weights":{"ask":{"mood":1}}}`,
+		"not JSON":        `{"version":`,
+	} {
+		if _, err := ParseClarifyPolicy([]byte(raw)); err == nil {
+			t.Errorf("%s: parsed", name)
 		}
-		for name := range weights {
-			if !slices.Contains(clarifyFeatureNames, name) {
-				t.Errorf("%s weights unknown feature %q", action, name)
-			}
+	}
+	p, err := ParseClarifyPolicy([]byte(`{"version":"uniform"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probs := p.Probabilities(map[string]float64{"bias": 1}, map[string]bool{ActionRecommend: true, ActionAsk: true, ActionSlate: true})
+	for _, action := range clarifyActions {
+		if math.Abs(probs[action]-1.0/3) > 1e-12 {
+			t.Fatalf("a policy without weights is not uniform: %v", probs)
 		}
 	}
 }
@@ -44,7 +58,7 @@ func TestPolicyProbabilitiesKeepTheFloor(t *testing.T) {
 			features[name] = rng.NormFloat64() * 20
 		}
 		for _, eligible := range eligibility {
-			probs := defaultClarifyPolicy.probabilities(features, eligible)
+			probs := defaultClarifyPolicy.Probabilities(features, eligible)
 			total := 0.0
 			for _, action := range clarifyActions {
 				p := probs[action]
@@ -119,11 +133,11 @@ func eightTitles() []db.SearchHit {
 }
 
 // forcing returns a policy that always draws action unless it is ineligible.
-func forcing(action string) clarifyPolicy {
-	return clarifyPolicy{Version: "test-" + action, Weights: map[string]map[string]float64{action: {"bias": 100}}}
+func forcing(action string) ClarifyPolicy {
+	return ClarifyPolicy{Version: "test-" + action, Weights: map[string]map[string]float64{action: {"bias": 100}}}
 }
 
-func clarifyRun(t *testing.T, mode ClarifyMode, policy clarifyPolicy, hits []db.SearchHit, req Request, search string) (Outcome, []Event, *scriptedModel) {
+func clarifyRun(t *testing.T, mode ClarifyMode, policy ClarifyPolicy, hits []db.SearchHit, req Request, search string) (Outcome, []Event, *scriptedModel) {
 	t.Helper()
 	model := &scriptedModel{replies: []llm.Completion{
 		toolCall("c1", toolSearchCatalog, search),
@@ -271,26 +285,52 @@ func TestPolicyDoesNotAskALowGainQuestion(t *testing.T) {
 // Each slate title must have its option's value, and a title with two
 // values (a comedy drama) fills only one slot.
 func TestSlateForPicksADistinctTitlePerOption(t *testing.T) {
-	g := newGroundingSet()
-	for _, m := range []db.Movie{
+	movies := []db.Movie{
 		{ID: "m0", MediaType: "movie", Genres: []string{"Comedy", "Drama"}},
 		{ID: "m1", MediaType: "movie", Genres: []string{"Comedy"}},
 		{ID: "m2", MediaType: "tv", Genres: []string{"Drama"}},
-	} {
-		g.add(m, nil, toolSearchCatalog)
 	}
-	gain := facetGain{facet: facetGenre, options: []clarifyOption{{Value: "comedy"}, {Value: "drama"}}}
-	ids := func(ts []*groundedTitle) (out []string) {
-		for _, t := range ts {
-			out = append(out, t.movie.ID)
+	genres := []ClarifyOption{{Value: "comedy"}, {Value: "drama"}}
+	if got := slateFor(movies, facetGenre, genres); !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("genre slate %v, want [0 2]", got)
+	}
+	media := []ClarifyOption{{Value: "movie"}, {Value: "tv"}}
+	if got := slateFor(movies, facetMediaType, media); !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("media slate %v, want [0 2]", got)
+	}
+}
+
+// PlanClarify is what production and the simulator share, so its features
+// must not depend on anything outside the input.
+func TestPlanClarifyFeaturesComeFromTheInput(t *testing.T) {
+	var in ClarifyInput
+	for _, h := range eightTitles() {
+		in.Candidates = append(in.Candidates, h.Movie)
+		in.Similarities = append(in.Similarities, h.Similarity)
+	}
+	in.QueryWords, in.TurnIndex, in.KnownPreferences = 3, 2, 4
+	plan, ok := PlanClarify(in)
+	if !ok {
+		t.Fatal("eight candidates gave no plan")
+	}
+	want := map[string]float64{
+		"bias": 1, "log_candidates": round3(math.Log1p(8)), "log_query_words": round3(math.Log1p(3)),
+		"turn_index": 0.2, "known_preferences": 0.4, "top_similarity": 0.8, "similarity_gap": 0.05,
+		"constrained_facets": 0, "asked_last_turn": 0,
+	}
+	for name, v := range want {
+		if plan.Features[name] != v {
+			t.Errorf("%s = %v, want %v", name, plan.Features[name], v)
 		}
-		return out
 	}
-	if got := ids(slateFor(g.candidates(), gain)); !slices.Equal(got, []string{"m0", "m2"}) {
-		t.Fatalf("genre slate %v, want [m0 m2]", got)
+	if plan.Facet != facetMediaType || !plan.Eligible[ActionAsk] || !plan.Eligible[ActionSlate] || len(plan.Slate) != 2 {
+		t.Fatalf("plan %+v", plan)
 	}
-	media := facetGain{facet: facetMediaType, options: []clarifyOption{{Value: "movie"}, {Value: "tv"}}}
-	if got := ids(slateFor(g.candidates(), media)); !slices.Equal(got, []string{"m0", "m2"}) {
-		t.Fatalf("media slate %v, want [m0 m2]", got)
+	if _, ok := PlanClarify(ClarifyInput{Candidates: in.Candidates[:clarifyMinCandidates-1]}); ok {
+		t.Fatal("planned over too few candidates")
+	}
+	in.Pinned = map[string]bool{facetMediaType: true, facetLanguage: false}
+	if plan, _ := PlanClarify(in); plan.Features["constrained_facets"] != 1 || plan.Facet == facetMediaType {
+		t.Fatalf("pinned plan %+v", plan)
 	}
 }

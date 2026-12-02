@@ -84,25 +84,55 @@ var clarifyFeatureNames = []string{
 //go:embed clarify_policy.json
 var clarifyPolicyJSON []byte
 
-// clarifyPolicy holds one weight per action and feature. A missing weight
-// is zero.
-type clarifyPolicy struct {
+// ClarifyPolicy holds one weight per action and feature. A missing weight
+// is zero, so a policy with no weights picks uniformly among eligible
+// actions.
+type ClarifyPolicy struct {
 	Version string                        `json:"version"`
 	Weights map[string]map[string]float64 `json:"weights"`
 }
 
-var defaultClarifyPolicy = func() clarifyPolicy {
-	var p clarifyPolicy
-	if err := json.Unmarshal(clarifyPolicyJSON, &p); err != nil {
+// maxPolicyVersion bounds the version stored in assistant_runs.
+const maxPolicyVersion = 40
+
+// ParseClarifyPolicy reads a weights file and rejects unknown actions or
+// features, which would otherwise be ignored without notice.
+func ParseClarifyPolicy(raw []byte) (ClarifyPolicy, error) {
+	var p ClarifyPolicy
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, fmt.Errorf("clarify policy: %w", err)
+	}
+	if p.Version == "" || len(p.Version) > maxPolicyVersion {
+		return p, fmt.Errorf("clarify policy version must be 1 to %d characters, got %q", maxPolicyVersion, p.Version)
+	}
+	for action, weights := range p.Weights {
+		if !slices.Contains(clarifyActions, action) {
+			return p, fmt.Errorf("clarify policy: unknown action %q", action)
+		}
+		for name := range weights {
+			if !slices.Contains(clarifyFeatureNames, name) {
+				return p, fmt.Errorf("clarify policy: %s weights unknown feature %q", action, name)
+			}
+		}
+	}
+	return p, nil
+}
+
+var defaultClarifyPolicy = func() ClarifyPolicy {
+	p, err := ParseClarifyPolicy(clarifyPolicyJSON)
+	if err != nil {
 		panic("clarify_policy.json: " + err.Error())
 	}
 	return p
 }()
 
-// probabilities is the softmax over eligible actions, mixed with the floor
+// DefaultClarifyPolicy is the embedded policy production runs.
+func DefaultClarifyPolicy() ClarifyPolicy { return defaultClarifyPolicy }
+
+// Probabilities is the softmax over eligible actions, mixed with the floor
 // so each eligible action keeps at least policyFloor. Ineligible actions get
 // zero.
-func (p clarifyPolicy) probabilities(features map[string]float64, eligible map[string]bool) map[string]float64 {
+func (p ClarifyPolicy) Probabilities(features map[string]float64, eligible map[string]bool) map[string]float64 {
 	logits := map[string]float64{}
 	peak := math.Inf(-1)
 	for _, action := range clarifyActions {
@@ -133,6 +163,12 @@ func (p clarifyPolicy) probabilities(features map[string]float64, eligible map[s
 	return probs
 }
 
+// Decide draws an action for plan, seeded by seed, and returns it with its
+// probability.
+func (p ClarifyPolicy) Decide(plan ClarifyPlan, seed string) (string, float64) {
+	return draw(p.Probabilities(plan.Features, plan.Eligible), seed)
+}
+
 // draw picks an action with the given probabilities from a draw seeded by
 // seed, and returns its probability.
 func draw(probs map[string]float64, seed string) (string, float64) {
@@ -150,6 +186,117 @@ func draw(probs map[string]float64, seed string) (string, float64) {
 	return ActionRecommend, probs[ActionRecommend]
 }
 
+// ClarifyInput is what the policy sees after the first round of tools. The
+// clarifysim simulator builds the same input from MovieLens episodes.
+type ClarifyInput struct {
+	// Candidates are the titles tools returned, in rank order.
+	Candidates []db.Movie
+	// Similarities are the candidates' search similarities, nil where a
+	// tool gave none. It may be shorter than Candidates.
+	Similarities []*float64
+	// Pinned are facets a search filter fixed.
+	Pinned           map[string]bool
+	QueryWords       int
+	TurnIndex        int
+	KnownPreferences int
+	AskedLastTurn    bool
+}
+
+// ClarifyPlan is one decision's inputs and options before the draw.
+type ClarifyPlan struct {
+	Features map[string]float64
+	Eligible map[string]bool
+	// Facet, Question and Options are the most informative question, set
+	// when it is worth asking.
+	Facet    string
+	Question string
+	Options  []ClarifyOption
+	// Slate holds indexes into the input candidates, one per option.
+	Slate []int
+}
+
+// PlanClarify computes the features and the eligible actions. It returns
+// false when there are too few candidates to narrow.
+func PlanClarify(in ClarifyInput) (ClarifyPlan, bool) {
+	if len(in.Candidates) < clarifyMinCandidates {
+		return ClarifyPlan{}, false
+	}
+	skip := map[string]bool{}
+	for facet, pinned := range in.Pinned {
+		if pinned {
+			skip[facet] = true
+		}
+	}
+	gains := facetGains(in.Candidates, skip)
+
+	// Every feature is logged, zeros included, so each audit row is a full
+	// training example.
+	features := make(map[string]float64, len(clarifyFeatureNames))
+	for _, name := range clarifyFeatureNames {
+		features[name] = 0
+	}
+	features["bias"] = 1
+	features["log_candidates"] = math.Log1p(float64(len(in.Candidates)))
+	features["constrained_facets"] = float64(len(skip))
+	features["log_query_words"] = math.Log1p(float64(in.QueryWords))
+	features["turn_index"] = float64(min(in.TurnIndex, 10)) / 10
+	features["known_preferences"] = float64(min(in.KnownPreferences, 10)) / 10
+	if in.AskedLastTurn {
+		features["asked_last_turn"] = 1
+	}
+	if len(gains) > 0 {
+		features["top_gain"] = gains[0].gain
+	}
+	if len(gains) > 1 {
+		features["second_gain"] = gains[1].gain
+	}
+	if top := similarityAt(in.Similarities, 0); top != nil {
+		features["top_similarity"] = *top
+		if last := similarityAt(in.Similarities, clarifyMinCandidates-1); last != nil {
+			features["similarity_gap"] = *top - *last
+		}
+	}
+	for name, v := range features {
+		features[name] = round3(v)
+	}
+
+	plan := ClarifyPlan{Features: features, Eligible: map[string]bool{ActionRecommend: true}}
+	if len(gains) > 0 && gains[0].gain >= minAskGain {
+		best := gains[0]
+		plan.Facet, plan.Question, plan.Options = best.facet, best.question, best.options
+		plan.Eligible[ActionAsk] = !in.AskedLastTurn
+		plan.Slate = slateFor(in.Candidates, best.facet, best.options)
+		plan.Eligible[ActionSlate] = len(plan.Slate) >= 2
+	}
+	return plan, true
+}
+
+func similarityAt(sims []*float64, i int) *float64 {
+	if i < len(sims) {
+		return sims[i]
+	}
+	return nil
+}
+
+// ClarifyFacetNames lists the facets the policy can ask about.
+func ClarifyFacetNames() []string {
+	names := make([]string, len(clarifyFacets))
+	for i, f := range clarifyFacets {
+		names[i] = f.name
+	}
+	return names
+}
+
+// FacetValues returns a title's values for a clarify facet, or nil when the
+// value is unknown or the facet is not one the policy asks about.
+func FacetValues(facet string, m db.Movie) []string {
+	i := slices.IndexFunc(clarifyFacets, func(f clarifyFacet) bool { return f.name == facet })
+	if i < 0 {
+		return nil
+	}
+	return clarifyFacets[i].values(m)
+}
+
 // PolicyDecision is one run's clarify decision, recorded in the audit log.
 type PolicyDecision struct {
 	Version    string
@@ -159,22 +306,18 @@ type PolicyDecision struct {
 	Features   map[string]float64
 	// Executed is true when the run acted on Action instead of recommending.
 	Executed bool
-	question facetGain
+	plan     ClarifyPlan
 	slate    []*groundedTitle
 }
 
-// slateFor picks the best-ranked candidate for each option of the top
-// facet, without repeats.
-func slateFor(candidates []*groundedTitle, gain facetGain) []*groundedTitle {
-	facet := slices.IndexFunc(clarifyFacets, func(f clarifyFacet) bool { return f.name == gain.facet })
-	if facet < 0 {
-		return nil
-	}
-	var picks []*groundedTitle
-	for _, opt := range gain.options {
-		for _, t := range candidates {
-			if slices.Contains(clarifyFacets[facet].values(t.movie), opt.Value) && !slices.Contains(picks, t) {
-				picks = append(picks, t)
+// slateFor picks the best-ranked candidate for each option, without
+// repeats, and returns their indexes.
+func slateFor(candidates []db.Movie, facet string, options []ClarifyOption) []int {
+	var picks []int
+	for _, opt := range options {
+		for i, m := range candidates {
+			if slices.Contains(FacetValues(facet, m), opt.Value) && !slices.Contains(picks, i) {
+				picks = append(picks, i)
 				break
 			}
 		}
@@ -195,7 +338,8 @@ func askedLastTurn(turns []Turn) bool {
 }
 
 // noteConstrained records which facets a search pinned with filters, so the
-// policy does not ask about them. The caller holds mu.
+// policy does not ask about them. Must-prefer facets reach the filters, so
+// they are pinned too. The caller holds mu.
 func (s *runState) noteConstrained(f db.SearchFilters) {
 	if s.constrained == nil {
 		s.constrained = map[string]bool{}
@@ -217,72 +361,34 @@ func (s *runState) decideClarify(ctx context.Context) *PolicyDecision {
 		return nil
 	}
 	candidates := s.grounded.candidates()
-	if len(candidates) < clarifyMinCandidates {
+	in := ClarifyInput{
+		Pinned:           s.constrained,
+		QueryWords:       len(normalizedWords(s.latest)),
+		TurnIndex:        s.turnIndex,
+		KnownPreferences: len(effectiveFacets(s.prefs)),
+		AskedLastTurn:    s.askedBefore,
+	}
+	for _, t := range candidates {
+		in.Candidates = append(in.Candidates, t.movie)
+		in.Similarities = append(in.Similarities, t.similarity)
+	}
+	plan, ok := PlanClarify(in)
+	if !ok {
 		return nil
 	}
 
-	// Must-prefer facets reach the filters, so they are pinned here too.
-	skip := map[string]bool{}
-	constrained := 0
-	for facet, pinned := range s.constrained {
-		if pinned {
-			skip[facet] = true
-			constrained++
-		}
-	}
-	movies := make([]db.Movie, len(candidates))
-	for i, t := range candidates {
-		movies[i] = t.movie
-	}
-	gains := facetGains(movies, skip)
-
-	// Every feature is logged, zeros included, so each audit row is a full
-	// training example.
-	features := make(map[string]float64, len(clarifyFeatureNames))
-	for _, name := range clarifyFeatureNames {
-		features[name] = 0
-	}
-	features["bias"] = 1
-	features["log_candidates"] = math.Log1p(float64(len(candidates)))
-	features["constrained_facets"] = float64(constrained)
-	features["log_query_words"] = math.Log1p(float64(len(normalizedWords(s.latest))))
-	features["turn_index"] = float64(min(s.turnIndex, 10)) / 10
-	features["known_preferences"] = float64(min(len(effectiveFacets(s.prefs)), 10)) / 10
-	if s.askedBefore {
-		features["asked_last_turn"] = 1
-	}
-	if len(gains) > 0 {
-		features["top_gain"] = gains[0].gain
-	}
-	if len(gains) > 1 {
-		features["second_gain"] = gains[1].gain
-	}
-	if sim := candidates[0].similarity; sim != nil {
-		features["top_similarity"] = *sim
-		if last := candidates[clarifyMinCandidates-1].similarity; last != nil {
-			features["similarity_gap"] = *sim - *last
-		}
-	}
-	for name, v := range features {
-		features[name] = round3(v)
-	}
-
-	policy := s.agent.policy
-	d := &PolicyDecision{Version: policy.Version, Mode: mode, Features: features}
-	eligible := map[string]bool{ActionRecommend: true}
-	if len(gains) > 0 && gains[0].gain >= minAskGain {
-		d.question = gains[0]
-		eligible[ActionAsk] = !s.askedBefore
-		d.slate = slateFor(candidates, gains[0])
-		eligible[ActionSlate] = len(d.slate) >= 2
-	}
 	seed := s.runID
 	if seed == "" {
 		seed = s.latest
 	}
-	d.Action, d.Propensity = draw(policy.probabilities(features, eligible), seed)
+	policy := s.agent.policy
+	d := &PolicyDecision{Version: policy.Version, Mode: mode, Features: plan.Features, plan: plan}
+	d.Action, d.Propensity = policy.Decide(plan, seed)
 	d.Propensity = round3(d.Propensity)
 	d.Executed = mode == ClarifyOn && d.Action != ActionRecommend
+	for _, i := range plan.Slate {
+		d.slate = append(d.slate, candidates[i])
+	}
 	s.out.Policy = d
 
 	trace.SpanFromContext(ctx).AddEvent("cinematch.clarify", trace.WithAttributes(
@@ -308,8 +414,8 @@ func (s *runState) finishClarify(d *PolicyDecision) Outcome {
 		s.out.Status, s.out.Message, s.out.Picks = StatusPicks, slateMessage, picks
 		return s.out
 	}
-	s.emit(Event{EventClarify, ClarifyData{Facet: d.question.facet, Question: d.question.question, Options: d.question.options}})
-	s.emit(Event{EventMessage, MessageData{Text: d.question.question}})
-	s.out.Status, s.out.Message = StatusAnswered, d.question.question
+	s.emit(Event{EventClarify, ClarifyData{Facet: d.plan.Facet, Question: d.plan.Question, Options: d.plan.Options}})
+	s.emit(Event{EventMessage, MessageData{Text: d.plan.Question}})
+	s.out.Status, s.out.Message = StatusAnswered, d.plan.Question
 	return s.out
 }

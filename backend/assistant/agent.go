@@ -100,7 +100,7 @@ type Agent struct {
 	recs    Recommender
 	prefs   PreferenceStore // nil disables preferences
 	clarify ClarifyMode
-	policy  clarifyPolicy
+	policy  ClarifyPolicy
 	now     func() time.Time
 }
 

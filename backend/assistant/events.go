@@ -111,7 +111,7 @@ type PreferenceData struct {
 type ClarifyData struct {
 	Facet    string          `json:"facet"`
 	Question string          `json:"question"`
-	Options  []clarifyOption `json:"options"`
+	Options  []ClarifyOption `json:"options"`
 }
 
 // ErrorData reports a failure the client should display.

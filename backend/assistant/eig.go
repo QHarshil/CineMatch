@@ -34,8 +34,8 @@ const (
 	longRuntime = "long"
 )
 
-// clarifyOption is one answer chip.
-type clarifyOption struct {
+// ClarifyOption is one answer chip.
+type ClarifyOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 	// mass is the prior mass of the candidates with this value.
@@ -48,7 +48,7 @@ type facetGain struct {
 	facet    string
 	question string
 	gain     float64
-	options  []clarifyOption
+	options  []ClarifyOption
 }
 
 // clarifyFacet maps a title to its values for one facet. An empty result
@@ -263,9 +263,9 @@ func facetGains(candidates []db.Movie, skip map[string]bool) []facetGain {
 				mass[v] += p[i]
 			}
 		}
-		options := make([]clarifyOption, 0, len(mass))
+		options := make([]ClarifyOption, 0, len(mass))
 		for v, w := range mass {
-			options = append(options, clarifyOption{Value: v, Label: f.label(v), mass: w})
+			options = append(options, ClarifyOption{Value: v, Label: f.label(v), mass: w})
 		}
 		sort.Slice(options, func(i, j int) bool {
 			if options[i].mass != options[j].mass {

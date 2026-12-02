@@ -18,9 +18,11 @@ func TestEveryDefinedToolRuns(t *testing.T) {
 			continue
 		}
 		call := llm.ToolCall{ID: "c1", Function: llm.FunctionCall{Name: name, Arguments: `{"query":"heist"}`}}
-		result, step := a.execute(context.Background(), "user-1", call, newGroundingSet(), func(Event) {})
-		if step.Tool != name || strings.Contains(result.err, "unknown tool") {
-			t.Errorf("%s: step tool %q, error %q", name, step.Tool, result.err)
+		run := a.newRun(Request{UserID: "user-1"}, func(Event) {})
+		result := run.execute(context.Background(), call)
+		steps := run.outcome().Steps
+		if len(steps) != 1 || steps[0].Tool != name || strings.Contains(result.err, "unknown tool") {
+			t.Errorf("%s: steps %+v, error %q", name, steps, result.err)
 		}
 	}
 }

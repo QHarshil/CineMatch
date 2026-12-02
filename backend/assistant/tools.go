@@ -295,7 +295,8 @@ func titlesOf(views []titleView) []string {
 	return out
 }
 
-func (a *Agent) searchCatalog(ctx context.Context, arguments string, g *groundingSet) toolResult {
+func (s *runState) searchCatalog(ctx context.Context, arguments string) toolResult {
+	g := s.grounded
 	var args searchArgs
 	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
 		return errorResult("arguments were not valid JSON: " + err.Error())
@@ -305,7 +306,7 @@ func (a *Agent) searchCatalog(ctx context.Context, arguments string, g *groundin
 		return errorResult("query is required")
 	}
 	filters, notes := args.filters()
-	result, err := a.catalog.Search(ctx, query, args.limit(), filters)
+	result, err := s.agent.catalog.Search(ctx, query, args.limit(), filters)
 	if err != nil {
 		return errorResult("catalog search is unavailable")
 	}
@@ -315,7 +316,7 @@ func (a *Agent) searchCatalog(ctx context.Context, arguments string, g *groundin
 		views = append(views, viewOf(ref, hit.Movie, hit.Similarity))
 	}
 	payload := map[string]any{"results": views}
-	if named := a.namedTitlesOutsideFilters(ctx, query, filters, g); len(named) > 0 {
+	if named := s.namedTitlesOutsideFilters(ctx, query, filters); len(named) > 0 {
 		payload["named_titles"] = named
 		notes = append(notes, "named_titles match the query by name but fall outside the filters; use their refs with find_similar, never as picks")
 	}
@@ -332,11 +333,12 @@ func (a *Agent) searchCatalog(ctx context.Context, arguments string, g *groundin
 // often search the named title with the series filter, which hides the film.
 // When a short filtered query is exactly a catalog title, that title comes
 // back separately as a seed for find_similar.
-func (a *Agent) namedTitlesOutsideFilters(ctx context.Context, query string, f db.SearchFilters, g *groundingSet) []titleView {
+func (s *runState) namedTitlesOutsideFilters(ctx context.Context, query string, f db.SearchFilters) []titleView {
+	g := s.grounded
 	if !f.Active() || len(strings.Fields(query)) > 6 {
 		return nil
 	}
-	named, err := a.titles.TitlesNamed(ctx, query)
+	named, err := s.agent.titles.TitlesNamed(ctx, query)
 	if err != nil {
 		return nil
 	}
@@ -352,7 +354,8 @@ func (a *Agent) namedTitlesOutsideFilters(ctx context.Context, query string, f d
 	return views
 }
 
-func (a *Agent) findSimilar(ctx context.Context, arguments string, g *groundingSet) toolResult {
+func (s *runState) findSimilar(ctx context.Context, arguments string) toolResult {
+	g := s.grounded
 	var args struct {
 		Ref string `json:"ref"`
 		searchArgs
@@ -365,7 +368,7 @@ func (a *Agent) findSimilar(ctx context.Context, arguments string, g *groundingS
 		return errorResult("unknown ref; use a ref from an earlier result, or search for the title first")
 	}
 	filters, notes := args.filters()
-	similar, err := a.titles.SimilarToTitle(ctx, seed.movie.ID, defaultSearchLimit, filters)
+	similar, err := s.agent.titles.SimilarToTitle(ctx, seed.movie.ID, defaultSearchLimit, filters)
 	if err != nil {
 		return errorResult("similarity lookup is unavailable")
 	}
@@ -381,8 +384,9 @@ func (a *Agent) findSimilar(ctx context.Context, arguments string, g *groundingS
 	return toolResult{content: encodeForModel(payload), count: len(views), titles: titlesOf(views)}
 }
 
-func (a *Agent) tasteProfile(ctx context.Context, userID string, g *groundingSet) toolResult {
-	liked, err := a.titles.RecentPositiveTitles(ctx, userID, 10)
+func (s *runState) tasteProfile(ctx context.Context) toolResult {
+	g := s.grounded
+	liked, err := s.agent.titles.RecentPositiveTitles(ctx, s.userID, 10)
 	if err != nil {
 		return errorResult("taste profile is unavailable")
 	}
@@ -410,8 +414,9 @@ func (a *Agent) tasteProfile(ctx context.Context, userID string, g *groundingSet
 	return toolResult{content: encodeForModel(payload), count: len(views), titles: titlesOf(views)}
 }
 
-func (a *Agent) recommendations(ctx context.Context, userID string, g *groundingSet) toolResult {
-	movies, source, err := a.recs.Recommend(ctx, userID)
+func (s *runState) recommendations(ctx context.Context) toolResult {
+	g := s.grounded
+	movies, source, err := s.agent.recs.Recommend(ctx, s.userID)
 	if err != nil {
 		return errorResult("recommendations are unavailable")
 	}

@@ -117,7 +117,9 @@ def test_training_learns_to_ask_when_the_gain_is_high():
     scores = results["policies"]
     trained, recommend = scores["clarify-v1-l010"], scores["always-recommend"]
     assert trained["oracle"] > recommend["oracle"]
-    assert trained["dr_minus_recommend"]["low"] > 0
+    assert trained["dr_minus"]["always-recommend"]["low"] > 0
+    assert trained["dr_minus"]["clarify-v0"]["low"] > 0
+    assert recommend["action_rates"] == {"recommend": 1.0, "ask": 0.0, "slate": 0.0}
     assert abs(recommend["oracle"] - 0.3) < 0.03
     assert results["decisions"]["validation"] + results["decisions"]["training"] == len(
         decisions

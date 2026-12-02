@@ -66,6 +66,17 @@ func TestReplayPlaysEveryEligibleAction(t *testing.T) {
 			want: map[string]outcome{assistant.ActionRecommend: {Hit: 1}, assistant.ActionAsk: hitAfterAsking, assistant.ActionSlate: {Hit: 1}},
 		},
 		{
+			// The person answers films, so only films come back.
+			name: "answers wrong", ep: mixedPool(12, false, 11), who: person{answersWrong: true},
+			want: map[string]outcome{assistant.ActionRecommend: miss, assistant.ActionAsk: asked, assistant.ActionSlate: asked},
+		},
+		{
+			// A wrong answer cannot lose a title recommend would have shown
+			// only because the slate already holds it.
+			name: "answers wrong about a slate title", ep: mixedPool(12, false, 1), who: person{answersWrong: true},
+			want: map[string]outcome{assistant.ActionRecommend: {Hit: 1}, assistant.ActionAsk: asked, assistant.ActionSlate: {Hit: 1}},
+		},
+		{
 			name: "says either is fine", ep: mixedPool(12, false, 11), who: person{saysEither: true},
 			want: map[string]outcome{assistant.ActionRecommend: miss, assistant.ActionAsk: asked, assistant.ActionSlate: asked},
 		},
@@ -131,17 +142,24 @@ func TestDrawPersonFollowsTheConfig(t *testing.T) {
 	ep := mixedPool(12, false, 11)
 	for _, chance := range []float64{0, 0.15, 1} {
 		cfg := defaultConfig
-		cfg.NoPreference = chance
-		either := 0
+		cfg.NoPreference, cfg.WrongAnswer = chance, 1-chance
+		either, wrong := 0, 0
 		const n = 4000
 		for i := range n {
 			cfg.Salt = fmt.Sprint(i)
-			if drawPerson(ep, cfg).saysEither {
+			who := drawPerson(ep, cfg)
+			if who.saysEither {
 				either++
+			}
+			if who.answersWrong {
+				wrong++
 			}
 		}
 		if got := float64(either) / n; math.Abs(got-chance) > 0.02 {
 			t.Errorf("says either %.3f of the time, want %.2f", got, chance)
+		}
+		if got := float64(wrong) / n; math.Abs(got-(1-chance)) > 0.02 {
+			t.Errorf("answers wrong %.3f of the time, want %.2f", got, 1-chance)
 		}
 	}
 }
@@ -312,6 +330,7 @@ func TestRunWritesDecisionsAndSummary(t *testing.T) {
 		{},
 		{"-episodes", "x", "-lambda", "2"},
 		{"-episodes", "x", "-shown", "0"},
+		{"-episodes", "x", "-wrong-answer", "1.5"},
 		{"-episodes", filepath.Join("testdata", "episodes.jsonl"), "-policy", "missing.json"},
 	} {
 		if err := run(bad, &summary); err == nil {

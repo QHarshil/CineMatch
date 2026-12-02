@@ -20,11 +20,15 @@ type simConfig struct {
 	// set apart from the 0.25 the information gain assumes, so the policy
 	// is not scored against its own model of the person.
 	NoPreference float64
+	// WrongAnswer is the chance the person picks an offered value the
+	// target does not have, when one is offered. People often do not know
+	// what they will like, and without this an answer could never hurt.
+	WrongAnswer float64
 	// Salt varies every draw, for repeated runs over the same episodes.
 	Salt string
 }
 
-var defaultConfig = simConfig{Shown: 10, Picks: 6, NoPreference: 0.15}
+var defaultConfig = simConfig{Shown: 10, Picks: 6, NoPreference: 0.15, WrongAnswer: 0.2}
 
 // outcome is what one action achieves in one episode.
 type outcome struct {
@@ -90,7 +94,9 @@ type person struct {
 	queryWords int
 	// saysEither means they answer any question with "either is fine".
 	saysEither bool
-	// pick in [0, 1) chooses among several options that fit the target.
+	// answersWrong means they pick a value the target does not have.
+	answersWrong bool
+	// pick in [0, 1) chooses among the options they would pick.
 	pick float64
 }
 
@@ -113,6 +119,7 @@ func drawPerson(ep episode, cfg simConfig) person {
 	p.queryWords = 1 + rng.IntN(4) + 2*len(p.revealed)
 	p.saysEither = rng.Float64() < cfg.NoPreference
 	p.pick = rng.Float64()
+	p.answersWrong = rng.Float64() < cfg.WrongAnswer
 	return p
 }
 
@@ -162,18 +169,24 @@ func replay(ep episode, who person, policy assistant.ClarifyPolicy, cfg simConfi
 	shown := in.Candidates
 
 	// answer is the option value the person chooses among offered, or ""
-	// when none fits the target or they say either is fine.
+	// when they say either is fine or nothing they would pick is offered.
 	answer := func(offered []string) string {
-		var fits []string
+		var fits, misfits []string
 		for _, v := range offered {
 			if slices.Contains(assistant.FacetValues(plan.Facet, target), v) {
 				fits = append(fits, v)
+			} else {
+				misfits = append(misfits, v)
 			}
 		}
-		if who.saysEither || len(fits) == 0 {
+		choices := fits
+		if who.answersWrong {
+			choices = misfits
+		}
+		if who.saysEither || len(choices) == 0 {
 			return ""
 		}
-		return fits[int(who.pick*float64(len(fits)))]
+		return choices[int(who.pick*float64(len(choices)))]
 	}
 	// followUp is the next turn's recommendation after an answer.
 	followUp := func(value string, exclude []db.Movie) []db.Movie {

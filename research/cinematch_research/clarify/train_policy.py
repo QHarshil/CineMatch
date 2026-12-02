@@ -55,7 +55,7 @@ from cinematch_research.clarify.policy import (
     weights_matrix,
 )
 
-BETA_GRID = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
+BETA_GRID = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
 GAIN_THRESHOLDS = (0.25, 0.5, 0.75, 1.0, 1.25)
 VALIDATION_SHARE = 5  # one episode in five
 TOP_GAIN = FEATURE_NAMES.index("top_gain")
@@ -239,23 +239,32 @@ def select_threshold(train: Decisions, lam: float) -> float:
 
 def estimate(
     pi: np.ndarray,
-    baseline: np.ndarray,
+    baselines: dict[str, np.ndarray],
     decisions: Decisions,
     model: RewardModel,
     lam: float,
     seed: int,
 ) -> dict:
-    """Every estimate for one policy, and its doubly robust gain over a baseline."""
+    """Every estimate for one policy, and its doubly robust gain over baselines.
+
+    The paired differences use the same episodes and resamples for both
+    policies, so they are tighter than comparing two separate intervals.
+    """
     dr = dr_terms(pi, decisions, model, lam)
     return {
         "ips": percentile_ci(ips_terms(pi, decisions, lam), seed=seed).to_dict(),
         "snips": snips_ci(pi, decisions, lam, seed=seed).to_dict(),
         "dr": percentile_ci(dr, seed=seed).to_dict(),
-        "dr_minus_recommend": paired_difference_ci(
-            dr, dr_terms(baseline, decisions, model, lam), seed=seed
-        ).to_dict(),
+        "dr_minus": {
+            name: paired_difference_ci(
+                dr, dr_terms(baseline, decisions, model, lam), seed=seed
+            ).to_dict()
+            for name, baseline in baselines.items()
+        },
         "oracle": float(oracle_terms(pi, decisions, lam).mean()),
-        "ask_rate": float(pi[:, ASK].mean()),
+        "action_rates": {
+            action: float(pi[:, a].mean()) for a, action in enumerate(ACTIONS)
+        },
     }
 
 
@@ -280,7 +289,10 @@ def train(
         "ask-when-eligible": ask_when_eligible,
         f"gain-at-least-{threshold}": gain_threshold(threshold),
     }
-    baseline = always_recommend(held_out)
+    baselines = {
+        "always-recommend": always_recommend(held_out),
+        v0["version"]: policies[v0["version"]](held_out),
+    }
     results = {
         "lambda": lam,
         "alpha": alpha,
@@ -293,7 +305,7 @@ def train(
             for a, action in enumerate(ACTIONS)
         },
         "policies": {
-            name: estimate(policy(held_out), baseline, held_out, model, lam, seed)
+            name: estimate(policy(held_out), baselines, held_out, model, lam, seed)
             for name, policy in policies.items()
         },
     }
@@ -309,16 +321,20 @@ def main() -> None:
     )
     parser.add_argument("--alpha", type=float, default=1.0)
     parser.add_argument(
-        "--weights-dir", type=Path, default=paths.data_dir() / "clarify"
+        "--weights-dir",
+        type=Path,
+        help="where weights go; defaults to a folder named after the log",
     )
     parser.add_argument("--results-dir", type=Path, default=paths.RESULTS_DIR)
     args = parser.parse_args()
+    tag = args.log.stem
+    weights_dir = args.weights_dir or paths.data_dir() / "clarify" / tag
 
     from cinematch_research.harness import git_state
 
     decisions = load_decisions(args.log)
     v0 = json.loads(V0_PATH.read_text(encoding="utf-8"))
-    args.weights_dir.mkdir(parents=True, exist_ok=True)
+    weights_dir.mkdir(parents=True, exist_ok=True)
     report = {
         "date": dt.date.today().isoformat(),
         "git": git_state(),
@@ -327,17 +343,21 @@ def main() -> None:
     }
     for lam in args.lambdas:
         weights, results = train(decisions, lam, args.alpha, v0)
-        out = args.weights_dir / f"{weights['version']}.json"
+        out = weights_dir / f"{weights['version']}.json"
         out.write_text(json.dumps(weights, indent=2) + "\n", encoding="utf-8")
         report["runs"].append(results)
         print(f"lambda {lam}: beta {results['beta']}, wrote {out}")
         for name, scores in results["policies"].items():
-            dr = scores["dr"]
-            print(
-                f"  {name:24s} DR {dr['estimate']:.4f} [{dr['low']:.4f}, {dr['high']:.4f}]"
-                f"  oracle {scores['oracle']:.4f}  asks {scores['ask_rate']:.2f}"
+            dr, gain = scores["dr"], scores["dr_minus"][v0["version"]]
+            rates = " ".join(
+                f"{a[:3]} {r:.2f}" for a, r in scores["action_rates"].items()
             )
-    results_path = args.results_dir / f"clarify-policy-{report['date']}.json"
+            print(
+                f"  {name:20s} DR {dr['estimate']:.4f} [{dr['low']:.4f}, {dr['high']:.4f}]"
+                f"  vs v0 {gain['estimate']:+.4f} [{gain['low']:+.4f}, {gain['high']:+.4f}]"
+                f"  oracle {scores['oracle']:.4f}  {rates}"
+            )
+    results_path = args.results_dir / f"clarify-policy-{report['date']}-{tag}.json"
     results_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {results_path}")
 

@@ -49,6 +49,7 @@ func run(args []string, summary io.Writer) error {
 	fs.IntVar(&cfg.Shown, "shown", cfg.Shown, "titles the first round of tools returns")
 	fs.IntVar(&cfg.Picks, "picks", cfg.Picks, "titles a recommendation shows")
 	fs.Float64Var(&cfg.NoPreference, "no-preference", cfg.NoPreference, "chance the person answers either is fine")
+	fs.Float64Var(&cfg.WrongAnswer, "wrong-answer", cfg.WrongAnswer, "chance the person picks a value the target does not have")
 	fs.StringVar(&cfg.Salt, "salt", "", "varies every draw between runs")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -56,8 +57,8 @@ func run(args []string, summary io.Writer) error {
 	if *episodesPath == "" {
 		return errors.New("-episodes is required")
 	}
-	if cfg.Shown < 1 || cfg.Picks < 1 || cfg.NoPreference < 0 || cfg.NoPreference > 1 {
-		return errors.New("-shown and -picks must be positive and -no-preference in [0, 1]")
+	if cfg.Shown < 1 || cfg.Picks < 1 || !isChance(cfg.NoPreference) || !isChance(cfg.WrongAnswer) {
+		return errors.New("-shown and -picks must be positive, and -no-preference and -wrong-answer in [0, 1]")
 	}
 	costs, err := parseLambdas(*lambdas)
 	if err != nil {
@@ -92,6 +93,8 @@ func run(args []string, summary io.Writer) error {
 	writeSummary(summary, policy, len(episodes), records, costs)
 	return nil
 }
+
+func isChance(p float64) bool { return p >= 0 && p <= 1 }
 
 func parseLambdas(s string) ([]float64, error) {
 	var costs []float64

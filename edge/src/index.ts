@@ -2,9 +2,9 @@ import {
   EDGE_CACHE_HEADER,
   ResponseLru,
   cacheApiResponse,
-  cacheTtlSeconds,
   normalizedQuery,
   restoreOriginHeaders,
+  sharedCacheTtl,
   storableHeaders,
 } from "./cache";
 import { rateLimitSubject } from "./clientip";
@@ -99,8 +99,8 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
   const upstream = await fetchOrigin(edge, route.path + search, null);
   if (!upstream) return edgeError(request, allowedOrigins, 502, "service unavailable");
 
-  const ttl = cacheTtlSeconds(upstream.headers.get("Cache-Control"), policy.defaultTtl);
-  if (upstream.status !== 200 || upstream.headers.has("Set-Cookie") || ttl <= 0) {
+  const ttl = sharedCacheTtl(upstream.headers.get("Cache-Control"));
+  if (upstream.status !== 200 || upstream.headers.has("Set-Cookie") || ttl === null) {
     const passthrough = new Response(upstream.body, upstream);
     passthrough.headers.set(EDGE_CACHE_HEADER, "MISS");
     return passthrough;

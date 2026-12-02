@@ -2,9 +2,8 @@ export type RateTier = "assistant" | "recommend" | "write" | "search" | "default
 
 export type EdgeMethod = "GET" | "POST" | "PUT";
 
+/** Cacheable route. Whether and how long to cache comes from the origin's s-maxage. */
 export interface CachePolicy {
-  /** Seconds to keep a 200 when the origin sends no s-maxage. */
-  defaultTtl: number;
   /** Query parameters the Go handler reads, sorted. Anything else is dropped from the cache key. */
   params: readonly string[];
 }
@@ -27,16 +26,13 @@ const MOVIE_PATH = /^\/movies\/([^/]+)(\/ratings)?$/;
 // Mirrors backend/main.go. Param lists come from the handlers in backend/handlers.
 const FIXED_ROUTES = new Map<string, RouteSpec>([
   ["/health", { methods: { GET: "default" } }],
-  ["/movies", { methods: { GET: "default" }, cache: { defaultTtl: 300, params: ["limit", "offset"] } }],
-  ["/search", { methods: { GET: "search" }, cache: { defaultTtl: 300, params: ["limit", "q"] } }],
+  ["/movies", { methods: { GET: "default" }, cache: { params: ["limit", "offset"] } }],
+  ["/search", { methods: { GET: "search" }, cache: { params: ["limit", "q"] } }],
   [
     "/discover",
     {
       methods: { GET: "search" },
-      cache: {
-        defaultTtl: 300,
-        params: ["genre", "lang", "limit", "q", "rating_min", "runtime_max", "type", "year_max", "year_min"],
-      },
+      cache: { params: ["genre", "lang", "limit", "q", "rating_min", "runtime_max", "type", "year_max", "year_min"] },
     },
   ],
   ["/recommend", { methods: { GET: "recommend" } }],
@@ -46,9 +42,8 @@ const FIXED_ROUTES = new Map<string, RouteSpec>([
   ["/assistant/usage", { methods: { GET: "default" } }],
 ]);
 
-const MOVIE_ROUTE: RouteSpec = { methods: { GET: "default" }, cache: { defaultTtl: 3600, params: [] } };
-
-const MOVIE_RATINGS_ROUTE: RouteSpec = { methods: { GET: "default" }, cache: { defaultTtl: 86400, params: [] } };
+// Covers /movies/{id} and /movies/{id}/ratings.
+const MOVIE_ROUTE: RouteSpec = { methods: { GET: "default" }, cache: { params: [] } };
 
 /** Matches a request path against the API allowlist. Returns null for anything the Go router does not serve. */
 export function resolveRoute(pathname: string): ResolvedRoute | null {
@@ -59,8 +54,7 @@ export function resolveRoute(pathname: string): ResolvedRoute | null {
   const movieId = movie?.[1];
   if (movie && movieId && UUID_PATTERN.test(movieId)) {
     const ratings = movie[2] ?? "";
-    const spec = ratings ? MOVIE_RATINGS_ROUTE : MOVIE_ROUTE;
-    return { ...spec, path: `/movies/${movieId.toLowerCase()}${ratings}` };
+    return { ...MOVIE_ROUTE, path: `/movies/${movieId.toLowerCase()}${ratings}` };
   }
   return null;
 }

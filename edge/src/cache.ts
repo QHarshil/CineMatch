@@ -1,7 +1,8 @@
 export const EDGE_CACHE_HEADER = "x-edge-cache";
 
-// The Cache API needs a Cache-Control it will honor, so the origin's own value
-// (no-store, meant for browsers) is parked here and restored on a hit.
+// The stored copy's Cache-Control is rewritten to max-age=<s-maxage> so the
+// Cache API keeps it exactly as long as the LRU does. The origin's value,
+// whose max-age is meant for browsers, is parked here and restored on a hit.
 const ORIGIN_CACHE_CONTROL_HEADER = "x-edge-origin-cache-control";
 
 const MAX_ENTRY_BYTES = 256 * 1024;
@@ -40,10 +41,27 @@ function canonicalInteger(value: string): string {
   return match[1] === "-" && digits !== "0" ? `-${digits}` : digits;
 }
 
-/** Seconds to keep a 200: the origin's s-maxage when present, else the route default. */
-export function cacheTtlSeconds(cacheControl: string | null, defaultTtl: number): number {
-  const sMaxAge = cacheControl?.match(/(?:^|,)\s*s-maxage\s*=\s*"?(\d+)"?\s*(?:,|$)/i)?.[1];
-  return sMaxAge === undefined ? defaultTtl : Number(sMaxAge);
+/**
+ * Seconds the edge may keep a response, or null when it must not store it.
+ * Go marks cacheable catalog reads with s-maxage and fallbacks with no-store,
+ * so the edge caches only on an explicit s-maxage above zero. no-cache is
+ * refused too, since the edge never revalidates.
+ */
+export function sharedCacheTtl(cacheControl: string | null): number | null {
+  let sMaxAge: number | null = null;
+  for (const directive of (cacheControl ?? "").split(",")) {
+    const separator = directive.indexOf("=");
+    const name = (separator === -1 ? directive : directive.slice(0, separator)).trim().toLowerCase();
+    if (name === "no-store" || name === "private" || name === "no-cache") return null;
+    if (name === "s-maxage") {
+      const value = directive
+        .slice(separator + 1)
+        .trim()
+        .replace(/^"(.*)"$/, "$1");
+      sMaxAge = /^\d+$/.test(value) ? Number(value) : null;
+    }
+  }
+  return sMaxAge !== null && sMaxAge > 0 ? sMaxAge : null;
 }
 
 /** Origin headers worth replaying. CORS and Vary are rebuilt per request, since a key is shared across origins. */

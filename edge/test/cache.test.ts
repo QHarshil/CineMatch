@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   ResponseLru,
   cacheApiResponse,
-  cacheTtlSeconds,
   normalizedQuery,
   restoreOriginHeaders,
+  sharedCacheTtl,
   storableHeaders,
   type CachedResponse,
 } from "../src/cache";
@@ -67,18 +67,29 @@ describe("normalizedQuery", () => {
   });
 });
 
-describe("cacheTtlSeconds", () => {
+describe("sharedCacheTtl", () => {
   it.each([
-    [null, 300],
-    ["no-store", 300],
-    ["max-age=60", 300],
-    ["public, s-maxage=600", 600],
+    ["public, max-age=60, s-maxage=300", 300],
     ["S-MAXAGE=45, max-age=0", 45],
     ['s-maxage="120"', 120],
-    ["s-maxage=0", 0],
-    ["x-s-maxage=10", 300],
-  ])("reads %s as %i seconds", (cacheControl, ttl) => {
-    expect(cacheTtlSeconds(cacheControl, 300)).toBe(ttl);
+  ])("caches %s for %i seconds", (cacheControl, ttl) => {
+    expect(sharedCacheTtl(cacheControl)).toBe(ttl);
+  });
+
+  it.each([
+    null,
+    "",
+    "no-store",
+    "public, max-age=600",
+    "s-maxage=0",
+    "s-maxage=abc",
+    "x-s-maxage=10",
+    "public, s-maxage=300, no-store",
+    "private, s-maxage=300",
+    'private="Set-Cookie", s-maxage=300',
+    "no-cache, s-maxage=300",
+  ])("refuses to cache %s", (cacheControl) => {
+    expect(sharedCacheTtl(cacheControl)).toBeNull();
   });
 });
 

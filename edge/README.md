@@ -28,19 +28,19 @@ Origin responses pass through unchanged, including the `text/event-stream` body 
 
 ## Routes
 
-| Path | Methods | Rate tier | Edge cache TTL |
+| Path | Methods | Rate tier | Edge cache |
 |---|---|---|---|
-| `/health` | GET | default | none |
-| `/movies` | GET | default | 300 s |
-| `/movies/{id}` | GET | default | 3600 s |
-| `/movies/{id}/ratings` | GET | default | 86400 s |
-| `/search` | GET | search | 300 s |
-| `/discover` | GET | search | 300 s |
-| `/recommend` | GET | recommend | none |
-| `/interactions` | GET, POST | default, write | none |
-| `/ratings` | PUT | write | none |
-| `/assistant` | POST | assistant | none |
-| `/assistant/usage` | GET | default | none |
+| `/health` | GET | default | no |
+| `/movies` | GET | default | origin s-maxage |
+| `/movies/{id}` | GET | default | origin s-maxage |
+| `/movies/{id}/ratings` | GET | default | origin s-maxage |
+| `/search` | GET | search | origin s-maxage |
+| `/discover` | GET | search | origin s-maxage |
+| `/recommend` | GET | recommend | no |
+| `/interactions` | GET, POST | default, write | no |
+| `/ratings` | PUT | write | no |
+| `/assistant` | POST | assistant | no |
+| `/assistant/usage` | GET | default | no |
 
 `{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key. `/lab/*` returns 404 until the lab service is deployed IAM-only.
 
@@ -63,7 +63,7 @@ Counts are kept per Cloudflare location and are eventually consistent, so a clie
 Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/movies/{id}/ratings`, `/search` and `/discover` are cached. A request carrying `Authorization` or `X-Authorization` always goes to the origin.
 
 - **Key.** Only the params the handler reads are kept (`limit`, `offset` for `/movies`; `q`, `limit` for `/search`; `q`, `limit`, `type`, `genre`, `year_min`, `year_max`, `runtime_max`, `rating_min`, `lang` for `/discover`), first value wins as with Go's `Query().Get`, whitespace is collapsed, empty values are dropped, integer params (`limit`, `offset`, `year_min`, `year_max`, `runtime_max`) are rewritten in canonical decimal so `limit=020` and `limit=20` share an entry, and names are sorted. A non-numeric value for an integer param passes through so Go can reject it. The normalized query is also what the origin receives, so a cached body always matches its key and cache-busting params do not reach Cloud Run.
-- **What is stored.** 200 responses without `Set-Cookie`. The TTL is the origin's `Cache-Control: s-maxage` when present, otherwise the route default above. Go sends `Cache-Control: no-store` for browsers; the edge ignores it and restores it on a hit.
+- **What is stored.** Only what the origin marks shareable: a 200 without `Set-Cookie` whose `Cache-Control` has `s-maxage` above zero and no `no-store`, `private` or `no-cache`. The TTL is that `s-maxage`. Go sends `public, max-age=..., s-maxage=...` on cacheable catalog reads and `no-store` on fallbacks and errors, so a degraded response from the popular cache is never stored. The stored copy keeps the origin's `Cache-Control` for the browser on a hit.
 - **Where.** A per-isolate LRU (500 entries, 8 MB, entries up to 256 KB) always, plus the Cache API except on `*.workers.dev`. Cloudflare documents a working Cache API only for Workers on custom domains, so on `workers.dev` the LRU is the only layer. Both are local to one location, and nothing purges them; an edited movie shows up after its TTL.
 - **CORS on hits.** Stored copies drop `Access-Control-*` and `Vary`, and the Worker rebuilds them for each requesting origin.
 - `x-edge-cache: HIT` or `MISS` marks every cacheable request.

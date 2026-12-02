@@ -120,7 +120,7 @@ var (
 	ratingWords = []string{"rated", "rating", "ratings", "highly", "acclaimed", "score", "scores",
 		"stars", "reviews", "reviewed", "critically", "imdb"}
 	eraWords = map[string][]string{
-		"pre1970": {"classic", "classics", "black and white", "1960s", "60s", "1950s", "50s", "1940s", "40s"},
+		"pre1970": {"classic", "classics", "black and white", "before 1970", "1960s", "60s", "1950s", "50s", "1940s", "40s"},
 		"1970s":   {"1970s", "70s", "seventies"},
 		"1980s":   {"1980s", "80s", "eighties"},
 		"1990s":   {"1990s", "90s", "nineties"},

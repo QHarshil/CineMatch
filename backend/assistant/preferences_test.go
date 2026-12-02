@@ -173,6 +173,7 @@ func TestStatedIn(t *testing.T) {
 		{"a heist", facetRuntime, "le90", "", false},
 		{"only highly rated stuff", facetRating, "7", "", true},
 		{"90s action", facetEra, "1990s", "", true},
+		{"Before 1970", facetEra, "pre1970", "", true},
 		{"something from 1994", facetEra, "1990s", "", true},
 		{"something from 1984", facetEra, "1990s", "", false},
 		{"I already saw Oldboy", db.FacetTitle, "", "Oldboy", true},
@@ -543,5 +544,17 @@ func TestAvoidsApplyToSimilarTitlesAndRecommendations(t *testing.T) {
 	ranked := call(toolGetRecommendations, `{}`)
 	if ranked.count != 1 || strings.Contains(ranked.content, "The Host") {
 		t.Fatalf("get_recommendations result: %s", ranked.content)
+	}
+}
+
+// A clarify chip sends its label as the next message, so the label must
+// count as stating its value, or the answer could only become a guess.
+func TestClarifyLabelsStateTheirValue(t *testing.T) {
+	for _, f := range clarifyFacets {
+		for _, value := range preferenceVocab[f.name] {
+			if label := f.label(value); !statedIn(label, f.name, value, "") {
+				t.Errorf("%s chip %q does not state %s", f.name, label, value)
+			}
+		}
 	}
 }

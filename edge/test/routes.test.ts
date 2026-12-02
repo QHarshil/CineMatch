@@ -49,6 +49,13 @@ describe("resolveRoute", () => {
     });
   });
 
+  it("lists cache params sorted, so normalized keys come out sorted", () => {
+    for (const path of ["/movies", "/search", "/discover", `/movies/${MOVIE_ID}`]) {
+      const params = resolveRoute(path)?.cache?.params ?? [];
+      expect([...params].sort(), path).toEqual(params);
+    }
+  });
+
   it("marks only the public reads as cacheable", () => {
     const cacheable = ["/movies", `/movies/${MOVIE_ID}`, `/movies/${MOVIE_ID}/ratings`, "/search", "/discover"];
     const uncached = ["/health", "/recommend", "/interactions", "/ratings", "/assistant", "/assistant/usage"];

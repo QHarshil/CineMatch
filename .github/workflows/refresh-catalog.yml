@@ -3,8 +3,10 @@ name: Refresh catalog
 # Monthly: seed new English and Korean releases (upserts, so no duplicates)
 # and backfill their details. Guest cleanup runs weekly in
 # weekly-maintenance.yml. Needs the repo
-# secrets TMDB_READ_ACCESS_TOKEN, OPENAI_API_KEY, SUPABASE_URL, and
-# SUPABASE_SECRET_KEY.
+# secrets TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL, and
+# SUPABASE_SECRET_KEY. The Gemini key comes from a project with no billing
+# account, so a run past the free quota saves titles without vectors and
+# costs nothing.
 
 on:
   schedule:
@@ -26,7 +28,7 @@ jobs:
       - name: Seed recent releases (movies + TV)
         env:
           TMDB_READ_ACCESS_TOKEN: ${{ secrets.TMDB_READ_ACCESS_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: go run . --media both --mode recent --count 100 --languages en,ko

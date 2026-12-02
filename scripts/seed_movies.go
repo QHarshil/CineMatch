@@ -1,20 +1,22 @@
-// seed_movies populates the Supabase movies catalog with TMDB data and OpenAI
+// seed_movies populates the Supabase movies catalog with TMDB data and Gemini
 // embeddings. It seeds movies and/or TV shows, restricted to a set of original
 // languages, in popularity order (initial seed) or by most recent release (the
 // freshness cron).
 //
 // Usage:
 //
-//	go run seed_movies.go [--dry-run] [--media movie|tv|both] [--mode popular|recent] [--count N] [--languages en,ko]
+//	go run . [--dry-run] [--media movie|tv|both] [--mode popular|recent] [--count N] [--languages en,ko]
 //
 // Examples:
 //
-//	go run seed_movies.go --media both --count 700                       # initial catalog (en, ko)
-//	go run seed_movies.go --media both --mode recent --count 100         # monthly refresh
-//	go run seed_movies.go --media both --languages en                    # English only
+//	go run . --media both --count 700                       # initial catalog (en, ko)
+//	go run . --media both --mode recent --count 100         # monthly refresh
+//	go run . --media both --languages en                    # English only
 //
-// Required env vars: TMDB_READ_ACCESS_TOKEN, OPENAI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY
-// Reads ../.env relative to the scripts/ directory, then falls back to process environment.
+// Required env vars: TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL,
+// SUPABASE_SECRET_KEY. EMBED_MODEL defaults to gemini-embedding-001. Reads
+// ../.env relative to the scripts/ directory, then falls back to process
+// environment.
 package main
 
 import (
@@ -27,28 +29,19 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 
 	"github.com/joho/godotenv"
-	"golang.org/x/time/rate"
 )
 
 const (
-	tmdbBaseURL   = "https://api.themoviedb.org/3"
-	openAIBaseURL = "https://api.openai.com/v1"
-	// defaultEmbeddingModel must match the backend's embed.DefaultModel. Both
-	// read EMBED_MODEL, so catalog and query vectors come from one model.
-	defaultEmbeddingModel = "text-embedding-3-small"
+	tmdbBaseURL = "https://api.themoviedb.org/3"
 
-	tmdbPageSize = 20
-
-	// 5 concurrent workers; actual request rate is throttled to openAIRPM below.
-	embedWorkers = 5
-	// 80 RPM leaves room for retries and other traffic on the same key.
-	openAIRPM       = 80
+	tmdbPageSize    = 20
 	upsertBatchSize = 50
 
 	// 260ms between TMDB page requests keeps us under the 40 req/10s limit
@@ -96,27 +89,29 @@ func (t tmdbItem) dateString() string {
 	return t.FirstAirDate
 }
 
-// movieRow matches the Supabase movies table schema.
-// Embedding is []float64 because json.Unmarshal decodes JSON numbers as float64;
-// pgvector accepts a JSON array for vector columns over the PostgREST API.
+// movieRow holds the catalog metadata the seeder writes to Supabase's movies
+// table. A row upserted without the embedding columns keeps the vector it
+// already has, or none for a new title.
 type movieRow struct {
-	TmdbID           int       `json:"tmdb_id"`
-	MediaType        string    `json:"media_type"`
-	Title            string    `json:"title"`
-	Overview         string    `json:"overview"`
-	Genres           []string  `json:"genres"`
-	ReleaseYear      int       `json:"release_year"`
-	PosterPath       string    `json:"poster_path"`
-	BackdropPath     string    `json:"backdrop_path"`
-	VoteAverage      float64   `json:"vote_average"`
-	Popularity       float64   `json:"popularity"`
-	OriginalLanguage string    `json:"original_language"`
-	Embedding        []float64 `json:"embedding"`
+	TmdbID           int      `json:"tmdb_id"`
+	MediaType        string   `json:"media_type"`
+	Title            string   `json:"title"`
+	Overview         string   `json:"overview"`
+	Genres           []string `json:"genres"`
+	ReleaseYear      int      `json:"release_year"`
+	PosterPath       string   `json:"poster_path"`
+	BackdropPath     string   `json:"backdrop_path"`
+	VoteAverage      float64  `json:"vote_average"`
+	Popularity       float64  `json:"popularity"`
+	OriginalLanguage string   `json:"original_language"`
 }
 
-type embedResult struct {
-	row movieRow
-	err error
+// embeddedMovieRow is a movieRow with its vector and the model that made it.
+// pgvector accepts a JSON array for vector columns over the PostgREST API.
+type embeddedMovieRow struct {
+	movieRow
+	Embedding      []float64 `json:"embedding"`
+	EmbeddingModel string    `json:"embedding_model"`
 }
 
 func main() {
@@ -144,24 +139,29 @@ func main() {
 	}
 
 	cfg := struct {
-		tmdbToken, openAIKey, embedModel, supabaseURL, supabaseKey string
+		tmdbToken, geminiKey, embedModel, supabaseURL, supabaseKey string
 	}{
 		tmdbToken:   os.Getenv("TMDB_READ_ACCESS_TOKEN"),
-		openAIKey:   os.Getenv("OPENAI_API_KEY"),
-		embedModel:  os.Getenv("EMBED_MODEL"),
-		supabaseURL: os.Getenv("SUPABASE_URL"),
+		geminiKey:   os.Getenv("GEMINI_API_KEY"),
+		embedModel:  strings.TrimPrefix(os.Getenv("EMBED_MODEL"), "models/"),
+		supabaseURL: strings.TrimSuffix(os.Getenv("SUPABASE_URL"), "/"),
 		supabaseKey: os.Getenv("SUPABASE_SECRET_KEY"),
 	}
 	if cfg.embedModel == "" {
 		cfg.embedModel = defaultEmbeddingModel
 	}
-	if cfg.tmdbToken == "" || cfg.openAIKey == "" || cfg.supabaseURL == "" || cfg.supabaseKey == "" {
+	if cfg.tmdbToken == "" || cfg.geminiKey == "" || cfg.supabaseURL == "" || cfg.supabaseKey == "" {
 		slog.Error("missing required env vars",
-			"required", "TMDB_READ_ACCESS_TOKEN, OPENAI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY")
+			"required", "TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY")
 		os.Exit(1)
 	}
 
+	// Ctrl-C stops embedding; the titles embedded so far are still saved.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	client := &http.Client{Timeout: 30 * time.Second}
+	embedder := newDocumentEmbedder(client, cfg.geminiKey, cfg.embedModel)
 
 	slog.Info("fetching TMDB genre lists")
 	genreMap, err := fetchGenreMap(client, cfg.tmdbToken, mediaTypes)
@@ -184,26 +184,39 @@ func main() {
 	items = deduplicate(items)
 	slog.Info("items after deduplication", "count", len(items))
 
-	embeddingLimiter := rate.NewLimiter(rate.Limit(openAIRPM)/60, 1)
-	slog.Info("generating embeddings", "workers", embedWorkers, "rpm_limit", openAIRPM, "items", len(items))
-	rows, embedErrors := generateEmbeddings(client, cfg.openAIKey, cfg.embedModel, items, genreMap, embeddingLimiter)
-	if embedErrors > 0 {
-		slog.Warn("some embeddings failed", "failed", embedErrors, "succeeded", len(rows))
+	texts := make([]string, len(items))
+	for i, it := range items {
+		texts[i] = buildEmbeddingText(it.displayTitle(), it.Overview)
 	}
-	slog.Info("embeddings complete", "count", len(rows))
+	slog.Info("generating embeddings", "model", cfg.embedModel, "texts", len(texts),
+		"batches", len(splitBatches(texts)), "batch_interval", batchInterval)
+	vectors, embedErr := embedder.embedDocuments(ctx, texts)
+	if embedErr != nil {
+		// The rest are saved without vectors; a later run embeds them.
+		slog.Warn("embedding stopped early", "error", embedErr, "embedded", len(vectors), "not_embedded", len(items)-len(vectors))
+	}
+	embedded, unembedded := catalogRows(items, vectors, genreMap, cfg.embedModel)
 
 	if *dryRun {
-		slog.Info("dry-run mode: skipping database writes", "would_upsert", len(rows))
+		slog.Info("dry-run mode: skipping database writes", "would_upsert", len(embedded)+len(unembedded))
 		return
 	}
 
-	slog.Info("upserting to Supabase", "total", len(rows), "batch_size", upsertBatchSize)
-	upserted, err := upsertMovies(client, cfg.supabaseURL, cfg.supabaseKey, rows)
+	slog.Info("upserting to Supabase", "embedded", len(embedded), "without_embedding", len(unembedded), "batch_size", upsertBatchSize)
+	upserted, err := upsertMovies(client, cfg.supabaseURL, cfg.supabaseKey, embedded)
+	if err == nil {
+		var n int
+		n, err = upsertMovies(client, cfg.supabaseURL, cfg.supabaseKey, unembedded)
+		upserted += n
+	}
 	if err != nil {
 		slog.Error("upsert failed", "error", err, "upserted_before_failure", upserted)
 		os.Exit(1)
 	}
 	slog.Info("seed complete", "upserted", upserted)
+	if len(unembedded) > 0 {
+		slog.Warn("some titles were saved without embeddings; seed them again once the quota resets", "count", len(unembedded))
+	}
 }
 
 // fetchGenreMap returns a merged map of TMDB genre ID -> name across the
@@ -342,111 +355,40 @@ func tmdbGET(client *http.Client, token, path string, params map[string]string) 
 	return resp, nil
 }
 
-// generateEmbeddings fans out embedding generation across embedWorkers goroutines.
-// The shared limiter holds all workers to openAIRPM.
-// Returns completed rows and the count of items that failed embedding.
-func generateEmbeddings(client *http.Client, apiKey, model string, items []tmdbItem, genreMap map[int]string, limiter *rate.Limiter) ([]movieRow, int) {
-	results := make(chan embedResult, len(items))
-	sem := make(chan struct{}, embedWorkers)
-	var wg sync.WaitGroup
-
-	for _, it := range items {
-		wg.Add(1)
-		go func(item tmdbItem) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			// Wait for a rate-limit token before calling OpenAI to stay under 80 RPM.
-			if err := limiter.Wait(context.Background()); err != nil {
-				results <- embedResult{err: fmt.Errorf("rate limiter cancelled for %s %d: %w", item.mediaType, item.ID, err)}
-				return
-			}
-
-			embedding, err := callOpenAIEmbedding(client, apiKey, model, buildEmbeddingText(item.displayTitle(), item.Overview))
-			if err != nil {
-				results <- embedResult{err: fmt.Errorf("%s %d %q: %w", item.mediaType, item.ID, item.displayTitle(), err)}
-				return
-			}
-
-			results <- embedResult{row: movieRow{
-				TmdbID:           item.ID,
-				MediaType:        item.mediaType,
-				Title:            item.displayTitle(),
-				Overview:         item.Overview,
-				Genres:           genreNamesFromIDs(item.GenreIDs, genreMap),
-				ReleaseYear:      extractReleaseYear(item.dateString()),
-				PosterPath:       item.PosterPath,
-				BackdropPath:     item.BackdropPath,
-				VoteAverage:      item.VoteAverage,
-				Popularity:       item.Popularity,
-				OriginalLanguage: item.OriginalLanguage,
-				Embedding:        embedding,
-			}}
-		}(it)
-	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	var rows []movieRow
-	var errCount int
-	for r := range results {
-		if r.err != nil {
-			slog.Warn("embedding failed", "error", r.err)
-			errCount++
-			continue
+// catalogRows pairs each item with its vector. vectors covers a prefix of
+// items, the ones embedded before any failure; the rest come back as
+// metadata-only rows.
+func catalogRows(items []tmdbItem, vectors [][]float64, genreMap map[int]string, model string) ([]embeddedMovieRow, []movieRow) {
+	embedded := make([]embeddedMovieRow, 0, len(vectors))
+	unembedded := make([]movieRow, 0, len(items)-len(vectors))
+	for i, item := range items {
+		row := movieRow{
+			TmdbID:           item.ID,
+			MediaType:        item.mediaType,
+			Title:            item.displayTitle(),
+			Overview:         item.Overview,
+			Genres:           genreNamesFromIDs(item.GenreIDs, genreMap),
+			ReleaseYear:      extractReleaseYear(item.dateString()),
+			PosterPath:       item.PosterPath,
+			BackdropPath:     item.BackdropPath,
+			VoteAverage:      item.VoteAverage,
+			Popularity:       item.Popularity,
+			OriginalLanguage: item.OriginalLanguage,
 		}
-		rows = append(rows, r.row)
+		if i < len(vectors) {
+			embedded = append(embedded, embeddedMovieRow{movieRow: row, Embedding: vectors[i], EmbeddingModel: model})
+		} else {
+			unembedded = append(unembedded, row)
+		}
 	}
-	return rows, errCount
-}
-
-// callOpenAIEmbedding sends one embedding request to the OpenAI API.
-func callOpenAIEmbedding(client *http.Client, apiKey, model, text string) ([]float64, error) {
-	body, err := json.Marshal(map[string]string{"model": model, "input": text})
-	if err != nil {
-		return nil, fmt.Errorf("marshalling embedding request: %w", err)
-	}
-
-	req, err := http.NewRequest(http.MethodPost, openAIBaseURL+"/embeddings", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("building embedding request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("openai request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		errBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("openai returned %d: %s", resp.StatusCode, string(errBody))
-	}
-
-	var result struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decoding embedding response: %w", err)
-	}
-	if len(result.Data) == 0 || len(result.Data[0].Embedding) == 0 {
-		return nil, fmt.Errorf("empty embedding in response")
-	}
-	return result.Data[0].Embedding, nil
+	return embedded, unembedded
 }
 
 // upsertMovies sends rows to Supabase in batches, using (tmdb_id, media_type) as
-// the conflict target so re-running the seeder updates existing rows. Requires the
-// composite unique index from the media_type migration.
-func upsertMovies(client *http.Client, supabaseURL, serviceKey string, rows []movieRow) (int, error) {
+// the conflict target so re-running the seeder updates existing rows. Only the
+// columns in the payload are updated. Requires the composite unique index from
+// the media_type migration.
+func upsertMovies[Row movieRow | embeddedMovieRow](client *http.Client, supabaseURL, serviceKey string, rows []Row) (int, error) {
 	total := 0
 	for i := 0; i < len(rows); i += upsertBatchSize {
 		end := i + upsertBatchSize

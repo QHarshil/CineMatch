@@ -1,14 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  BACKEND_URL,
-  LAB_URL,
-  TOKEN_ENDPOINT,
-  createServiceAccount,
-  mockUpstream,
-  type ServiceAccount,
-} from "./upstream";
+import { BACKEND_URL, TOKEN_ENDPOINT, createServiceAccount, mockUpstream, type ServiceAccount } from "./upstream";
 
 type IdTokenModule = typeof import("../src/idtoken");
+
+const OTHER_AUDIENCE = "https://other-service.test";
 
 let serviceAccount: ServiceAccount;
 let idtoken: IdTokenModule;
@@ -88,12 +83,15 @@ describe("fetchOriginIdToken", () => {
     const upstream = mockUpstream();
 
     const backend = await idtoken.fetchOriginIdToken(serviceAccount.json, BACKEND_URL);
-    const lab = await idtoken.fetchOriginIdToken(serviceAccount.json, LAB_URL);
+    const other = await idtoken.fetchOriginIdToken(serviceAccount.json, OTHER_AUDIENCE);
     await idtoken.fetchOriginIdToken(serviceAccount.json, BACKEND_URL);
-    await idtoken.fetchOriginIdToken(serviceAccount.json, LAB_URL);
+    await idtoken.fetchOriginIdToken(serviceAccount.json, OTHER_AUDIENCE);
 
-    expect(backend).not.toBe(lab);
-    expect(upstream.assertions.map((assertion) => assertion.payload.target_audience)).toEqual([BACKEND_URL, LAB_URL]);
+    expect(backend).not.toBe(other);
+    expect(upstream.assertions.map((assertion) => assertion.payload.target_audience)).toEqual([
+      BACKEND_URL,
+      OTHER_AUDIENCE,
+    ]);
     expect(importKey).toHaveBeenCalledTimes(1);
   });
 

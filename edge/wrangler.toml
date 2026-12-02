@@ -3,12 +3,11 @@ main = "src/index.ts"
 compatibility_date = "2026-11-25"
 workers_dev = true
 
-# Placeholders only. The deploy passes the real Cloud Run URLs and the site
+# Placeholders only. The deploy passes the real Cloud Run URL and the site
 # origin with --var, and .invalid never resolves, so a deploy that forgets
 # them fails closed with 502.
 [vars]
 BACKEND_URL = "https://backend.invalid"
-LAB_URL = "https://lab.invalid"
 ALLOWED_ORIGINS = "http://localhost:3000"
 
 # Service-account key JSON for minting Cloud Run ID tokens.

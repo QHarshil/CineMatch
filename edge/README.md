@@ -21,7 +21,7 @@ Worker (cinematch-edge)
   |  Authorization / X-Authorization: <Supabase JWT, untouched>
   |  X-Client-IP: <CF-Connecting-IP>
   v
-Cloud Run: BACKEND_URL      (/lab/* goes to LAB_URL with the prefix stripped)
+Cloud Run: BACKEND_URL
 ```
 
 Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, cache hits) carries CORS headers for allowed origins.
@@ -42,15 +42,15 @@ Origin responses pass through unchanged, including the `text/event-stream` body 
 | `/assistant` | POST | assistant | none |
 | `/assistant/usage` | GET | default | none |
 
-The same set under `/lab` is forwarded to `LAB_URL`, the second Cloud Run service that runs the same binary with a different assistant engine. `{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key.
+`{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key. `/lab/*` returns 404 until the lab service is deployed IAM-only.
 
 ## Rate limits
 
-One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per tier, since limit and period are fixed per binding. The key is `<tier>:<CF-Connecting-IP>`, and `/lab` shares counters with the main API.
+One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per tier, since limit and period are fixed per binding. The key is `<tier>:<CF-Connecting-IP>`.
 
 | Tier | Requests per 60 s | Matches |
 |---|---|---|
-| assistant | 6 | POST `/assistant`, including under `/lab` |
+| assistant | 6 | POST `/assistant` |
 | recommend | 10 | `/recommend` |
 | write | 20 | POST `/interactions`, PUT `/ratings` |
 | search | 30 | `/search`, `/discover` |
@@ -70,7 +70,7 @@ Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/movies/{id}/ratings`, 
 
 ## Origin auth
 
-`GCP_SA_KEY` holds the JSON key of a service account with `roles/run.invoker` on both Cloud Run services. The Worker signs an RS256 JWT with WebCrypto (`iss` and `sub` the service-account email, `aud` `https://oauth2.googleapis.com/token`, `target_audience` the origin of `BACKEND_URL` or `LAB_URL`), exchanges it with the `urn:ietf:params:oauth:grant-type:jwt-bearer` grant for an `id_token`, and caches that per audience until 5 minutes before its `exp`. The key is imported once per isolate. Cloud Run checks `X-Serverless-Authorization` and strips its signature before the request reaches Go, which reads the Supabase JWT from `Authorization` or the `X-Authorization` copy the frontend also sends. Any client-sent `X-Serverless-Authorization` or `X-Client-IP` is replaced.
+`GCP_SA_KEY` holds the JSON key of a service account with `roles/run.invoker` on the backend Cloud Run service. The Worker signs an RS256 JWT with WebCrypto (`iss` and `sub` the service-account email, `aud` `https://oauth2.googleapis.com/token`, `target_audience` the origin of `BACKEND_URL`), exchanges it with the `urn:ietf:params:oauth:grant-type:jwt-bearer` grant for an `id_token`, and caches that until 5 minutes before its `exp`. The key is imported once per isolate. Cloud Run checks `X-Serverless-Authorization` and strips its signature before the request reaches Go, which reads the Supabase JWT from `Authorization` or the `X-Authorization` copy the frontend also sends. Any client-sent `X-Serverless-Authorization` or `X-Client-IP` is replaced.
 
 The audience must be the `run.app` URL; Cloud Run does not accept a custom domain as `aud`. Logs carry the route and an error message, never request bodies, tokens or key material.
 
@@ -88,7 +88,6 @@ From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/
 | Name | Kind | Value |
 |---|---|---|
 | `BACKEND_URL` | var | `run.app` URL of the main Cloud Run service |
-| `LAB_URL` | var | `run.app` URL of the lab service |
 | `ALLOWED_ORIGINS` | var | comma-separated site origins, as in the Go backend; `http://localhost:3000` when empty |
 | `GCP_SA_KEY` | secret | service-account key JSON |
 
@@ -112,7 +111,6 @@ Not run from this repo yet. With a logged-in wrangler:
 npx wrangler secret put GCP_SA_KEY < service-account.json
 npx wrangler deploy \
   --var BACKEND_URL:https://<backend>.run.app \
-  --var LAB_URL:https://<lab>.run.app \
   --var ALLOWED_ORIGINS:https://<site origin>
 ```
 

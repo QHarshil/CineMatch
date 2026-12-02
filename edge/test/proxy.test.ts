@@ -2,7 +2,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { apiRequest, chunkedBody, loadWorker, send, startOfRateWindow, testEnv, unreadableBody } from "./harness";
 import {
   BACKEND_URL,
-  LAB_URL,
   MOVIE_ID,
   SITE_ORIGIN,
   createServiceAccount,
@@ -33,11 +32,12 @@ describe("path allowlist", () => {
     "/admin",
     "/movies/",
     "/lab",
-    "/lab/lab/health",
+    "/lab/assistant",
+    "/lab/health",
     "/movies/1234",
     `/movies/${MOVIE_ID}x`,
     "/movies/not-a-uuid/ratings",
-    "/lab/movies/zzz",
+    "/movies/zzz",
     `/movies/${MOVIE_ID}/cast`,
   ])("answers %s with 404 at the edge", async (path) => {
     const upstream = mockUpstream();
@@ -59,7 +59,7 @@ describe("path allowlist", () => {
     ["HEAD", "/health", "GET, OPTIONS"],
     ["POST", "/movies", "GET, OPTIONS"],
     ["GET", "/assistant", "POST, OPTIONS"],
-    ["PUT", "/lab/interactions", "GET, POST, OPTIONS"],
+    ["PUT", "/interactions", "GET, POST, OPTIONS"],
   ])("answers %s %s with 405", async (method, path, allow) => {
     const upstream = mockUpstream();
     const worker = await loadWorker();
@@ -87,16 +87,12 @@ describe("path allowlist", () => {
     expect(upstream.forwarded[0]?.url).toBe(`${BACKEND_URL}/movies/${MOVIE_ID}/ratings?x=1`);
   });
 
-  it("sends /lab paths to the lab service with the prefix stripped", async () => {
+  it("forwards uncached routes with the query intact and the backend as token audience", async () => {
     const upstream = mockUpstream();
     const worker = await loadWorker();
-    await send(worker, testEnv(serviceAccount), apiRequest("/lab/assistant/usage?day=1"));
-    await send(worker, testEnv(serviceAccount), apiRequest("/assistant/usage"));
-    expect(upstream.forwarded.map((request) => request.url)).toEqual([
-      `${LAB_URL}/assistant/usage?day=1`,
-      `${BACKEND_URL}/assistant/usage`,
-    ]);
-    expect(upstream.assertions.map((assertion) => assertion.payload.target_audience)).toEqual([LAB_URL, BACKEND_URL]);
+    await send(worker, testEnv(serviceAccount), apiRequest("/assistant/usage?day=1"));
+    expect(upstream.forwarded.map((request) => request.url)).toEqual([`${BACKEND_URL}/assistant/usage?day=1`]);
+    expect(upstream.assertions.map((assertion) => assertion.payload.target_audience)).toEqual([BACKEND_URL]);
   });
 });
 
@@ -107,7 +103,7 @@ describe("CORS", () => {
     const response = await send(
       worker,
       testEnv(serviceAccount),
-      apiRequest("/lab/assistant", {
+      apiRequest("/assistant", {
         method: "OPTIONS",
         headers: {
           Origin: SITE_ORIGIN,
@@ -197,7 +193,7 @@ describe("CORS", () => {
 
 describe("rate limits", () => {
   const tiers: [string, number, (i: number) => [string, RequestInit]][] = [
-    ["assistant", 6, (i) => [i % 2 ? "/lab/assistant" : "/assistant", { method: "POST", body: "{}" }]],
+    ["assistant", 6, () => ["/assistant", { method: "POST", body: "{}" }]],
     ["recommend", 10, () => ["/recommend", { headers: { Authorization: "Bearer user" } }]],
     [
       "write",

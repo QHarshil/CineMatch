@@ -64,7 +64,7 @@ export default {
     if (route.cache && request.method === "GET" && !carriesCredentials(request.headers)) {
       return serveCacheable(edge, route.cache, ctx);
     }
-    const upstream = await fetchOrigin(edge, route.originPath + url.search, body);
+    const upstream = await fetchOrigin(edge, route.path + url.search, body);
     return upstream ?? edgeError(request, allowedOrigins, 502, "service unavailable");
   },
 } satisfies ExportedHandler<Env>;
@@ -73,7 +73,7 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
   const { request, url, route, allowedOrigins } = edge;
   const query = normalizedQuery(url.searchParams, policy.params);
   const search = query ? `?${query}` : "";
-  const cacheKey = `${url.origin}${route.publicPath}${search}`;
+  const cacheKey = `${url.origin}${route.path}${search}`;
   const requestOrigin = request.headers.get("Origin");
   const now = Date.now();
 
@@ -94,7 +94,7 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
 
   // Forwarding the normalized query keeps the cached body identical to what
   // the origin returns for every URL that maps to this key.
-  const upstream = await fetchOrigin(edge, route.originPath + search, null);
+  const upstream = await fetchOrigin(edge, route.path + search, null);
   if (!upstream) return edgeError(request, allowedOrigins, 502, "service unavailable");
 
   const ttl = cacheTtlSeconds(upstream.headers.get("Cache-Control"), policy.defaultTtl);
@@ -110,7 +110,7 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
   if (useCacheApi) {
     ctx.waitUntil(
       caches.default.put(cacheKey, cacheApiResponse(cached, ttl)).catch((error: unknown) => {
-        console.error("edge cache put failed", { path: route.publicPath, error: errorMessage(error) });
+        console.error("edge cache put failed", { path: route.path, error: errorMessage(error) });
       }),
     );
   }
@@ -140,7 +140,7 @@ function cacheHit(
 async function fetchOrigin(edge: EdgeRequest, pathAndQuery: string, body: Uint8Array | null): Promise<Response | null> {
   const { request, route, clientIp, env } = edge;
   try {
-    const origin = new URL(route.target === "lab" ? env.LAB_URL : env.BACKEND_URL).origin;
+    const origin = new URL(env.BACKEND_URL).origin;
     const token = await fetchOriginIdToken(env.GCP_SA_KEY, origin);
 
     const headers = new Headers(request.headers);
@@ -154,11 +154,7 @@ async function fetchOrigin(edge: EdgeRequest, pathAndQuery: string, body: Uint8A
     // streams through as the origin flushes it.
     return await fetch(origin + pathAndQuery, { method: request.method, headers, body, redirect: "manual" });
   } catch (error) {
-    console.error("origin request failed", {
-      target: route.target,
-      path: route.originPath,
-      error: errorMessage(error),
-    });
+    console.error("origin request failed", { path: route.path, error: errorMessage(error) });
     return null;
   }
 }

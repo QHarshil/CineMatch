@@ -16,14 +16,9 @@ interface RouteSpec {
 }
 
 export interface ResolvedRoute extends RouteSpec {
-  target: "backend" | "lab";
-  /** Path as the Go router sees it: no /lab prefix, movie IDs lowercased. */
-  originPath: string;
-  /** Path as the browser sent it, after the same normalization. Used in cache keys. */
-  publicPath: string;
+  /** Path forwarded to the Go router, with movie IDs lowercased. */
+  path: string;
 }
-
-const LAB_PREFIX = "/lab";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -57,22 +52,15 @@ const MOVIE_RATINGS_ROUTE: RouteSpec = { methods: { GET: "default" }, cache: { d
 
 /** Matches a request path against the API allowlist. Returns null for anything the Go router does not serve. */
 export function resolveRoute(pathname: string): ResolvedRoute | null {
-  const target = pathname.startsWith(`${LAB_PREFIX}/`) ? "lab" : "backend";
-  const path = target === "lab" ? pathname.slice(LAB_PREFIX.length) : pathname;
-  const prefix = target === "lab" ? LAB_PREFIX : "";
+  const fixed = FIXED_ROUTES.get(pathname);
+  if (fixed) return { ...fixed, path: pathname };
 
-  const fixed = FIXED_ROUTES.get(path);
-  if (fixed) {
-    return { ...fixed, target, originPath: path, publicPath: prefix + path };
-  }
-
-  const movie = MOVIE_PATH.exec(path);
+  const movie = MOVIE_PATH.exec(pathname);
   const movieId = movie?.[1];
   if (movie && movieId && UUID_PATTERN.test(movieId)) {
     const ratings = movie[2] ?? "";
-    const originPath = `/movies/${movieId.toLowerCase()}${ratings}`;
     const spec = ratings ? MOVIE_RATINGS_ROUTE : MOVIE_ROUTE;
-    return { ...spec, target, originPath, publicPath: prefix + originPath };
+    return { ...spec, path: `/movies/${movieId.toLowerCase()}${ratings}` };
   }
   return null;
 }

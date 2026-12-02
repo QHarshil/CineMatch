@@ -5,21 +5,19 @@ const MOVIE_ID = "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b";
 
 describe("resolveRoute", () => {
   it.each([
-    ["/health", "backend", "/health"],
-    ["/movies", "backend", "/movies"],
-    [`/movies/${MOVIE_ID}`, "backend", `/movies/${MOVIE_ID}`],
-    [`/movies/${MOVIE_ID}/ratings`, "backend", `/movies/${MOVIE_ID}/ratings`],
-    ["/search", "backend", "/search"],
-    ["/discover", "backend", "/discover"],
-    ["/recommend", "backend", "/recommend"],
-    ["/interactions", "backend", "/interactions"],
-    ["/ratings", "backend", "/ratings"],
-    ["/assistant", "backend", "/assistant"],
-    ["/assistant/usage", "backend", "/assistant/usage"],
-    ["/lab/assistant", "lab", "/assistant"],
-    [`/lab/movies/${MOVIE_ID}/ratings`, "lab", `/movies/${MOVIE_ID}/ratings`],
-  ])("routes %s to the %s service as %s", (path, target, originPath) => {
-    expect(resolveRoute(path)).toMatchObject({ target, originPath, publicPath: path });
+    "/health",
+    "/movies",
+    `/movies/${MOVIE_ID}`,
+    `/movies/${MOVIE_ID}/ratings`,
+    "/search",
+    "/discover",
+    "/recommend",
+    "/interactions",
+    "/ratings",
+    "/assistant",
+    "/assistant/usage",
+  ])("allows %s", (path) => {
+    expect(resolveRoute(path)).toMatchObject({ path });
   });
 
   it.each([
@@ -35,7 +33,8 @@ describe("resolveRoute", () => {
     "/assistant/usage/extra",
     "/lab",
     "/lab/",
-    "/lab/lab/health",
+    "/lab/assistant",
+    `/lab/movies/${MOVIE_ID}`,
     "/labs/health",
   ])("rejects %s", (path) => {
     expect(resolveRoute(path)).toBeNull();
@@ -43,10 +42,7 @@ describe("resolveRoute", () => {
 
   it("lowercases movie IDs so case variants share a cache key", () => {
     const upper = MOVIE_ID.toUpperCase();
-    expect(resolveRoute(`/lab/movies/${upper}`)).toMatchObject({
-      originPath: `/movies/${MOVIE_ID}`,
-      publicPath: `/lab/movies/${MOVIE_ID}`,
-    });
+    expect(resolveRoute(`/movies/${upper}/ratings`)).toMatchObject({ path: `/movies/${MOVIE_ID}/ratings` });
   });
 
   it("lists cache params sorted, so normalized keys come out sorted", () => {
@@ -67,7 +63,6 @@ describe("resolveRoute", () => {
 describe("rateTierFor", () => {
   it.each([
     ["POST", "/assistant", "assistant"],
-    ["POST", "/lab/assistant", "assistant"],
     ["GET", "/recommend", "recommend"],
     ["POST", "/interactions", "write"],
     ["PUT", "/ratings", "write"],

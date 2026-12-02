@@ -1,7 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
-import { BACKEND_URL, LAB_URL, SITE_ORIGIN, type ServiceAccount } from "./upstream";
+import { BACKEND_URL, SITE_ORIGIN, type ServiceAccount } from "./upstream";
 
 type EdgeWorker = (typeof import("../src/index"))["default"];
 
@@ -15,7 +15,6 @@ export function testEnv(serviceAccount: ServiceAccount, overrides: Partial<Env> 
   return {
     ...env,
     BACKEND_URL,
-    LAB_URL,
     ALLOWED_ORIGINS: `${SITE_ORIGIN}, http://localhost:3000/`,
     GCP_SA_KEY: serviceAccount.json,
     ...overrides,

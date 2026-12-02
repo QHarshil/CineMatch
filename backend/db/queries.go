@@ -31,7 +31,7 @@ type Movie struct {
 	OriginalLanguage string   `json:"original_language,omitempty"` // ISO 639-1, e.g. "en" or "ko"
 }
 
-// MovieCandidate extends Movie with a cosine similarity score from the match_movies RPC.
+// MovieCandidate extends Movie with a cosine similarity score from Stage-1 retrieval.
 // Similarity is in [0, 1] where 1.0 is identical to the query embedding.
 type MovieCandidate struct {
 	Movie
@@ -186,41 +186,15 @@ func (c *SupabaseClient) GetUserMovieRating(ctx context.Context, userID, movieID
 	return &rows[0], nil
 }
 
-// GetUserEmbedding returns the stored preference vector for a user.
-// Returns nil (no error) if the user has no embedding yet; callers should fall back
-// to popularity-based recommendations in that case.
-func (c *SupabaseClient) GetUserEmbedding(ctx context.Context, userID string) ([]float32, error) {
-	params := url.Values{}
-	params.Set("select", "embedding")
-	params.Set("user_id", "eq."+userID)
-
-	// pgvector returns vectors as the string "[0.1,-0.2,...]" over the REST API.
-	var rows []struct {
-		Embedding string `json:"embedding"`
-	}
-	if err := c.doGet(ctx, "user_embeddings", params, &rows); err != nil {
-		return nil, fmt.Errorf("fetching embedding for user %s: %w", userID, err)
-	}
-	if len(rows) == 0 || rows[0].Embedding == "" {
-		return nil, nil
-	}
-	return parseVectorString(rows[0].Embedding)
-}
-
-// MatchMovies calls the match_movies Postgres RPC for Stage-1 candidate retrieval.
-// It returns the top-N movies by cosine similarity to queryEmbedding.
-func (c *SupabaseClient) MatchMovies(ctx context.Context, queryEmbedding []float32, limit int) ([]MovieCandidate, error) {
-	payload := struct {
-		QueryEmbedding []float32 `json:"query_embedding"`
-		MatchCount     int       `json:"match_count"`
-	}{
-		QueryEmbedding: queryEmbedding,
-		MatchCount:     limit,
-	}
-
+// MatchMoviesForUser runs Stage-1 retrieval against the user's stored taste
+// vector through the match_movies_for_user RPC. It returns the nearest titles
+// the user has not interacted with, nearest first, and no rows when the user
+// has no taste vector yet.
+func (c *SupabaseClient) MatchMoviesForUser(ctx context.Context, userID string, limit int) ([]MovieCandidate, error) {
+	payload := map[string]any{"p_user_id": userID, "match_count": limit}
 	var candidates []MovieCandidate
-	if err := c.CallRPC(ctx, "match_movies", payload, &candidates); err != nil {
-		return nil, fmt.Errorf("match_movies rpc: %w", err)
+	if err := c.CallRPC(ctx, "match_movies_for_user", payload, &candidates); err != nil {
+		return nil, fmt.Errorf("match_movies_for_user rpc: %w", err)
 	}
 	return candidates, nil
 }
@@ -359,27 +333,6 @@ func parseVectorString(s string) ([]float32, error) {
 		vec[i] = float32(f)
 	}
 	return vec, nil
-}
-
-// InteractedMovieIDs returns every title the user has interacted with in any
-// way, so recommendations do not repeat titles they already rated.
-func (c *SupabaseClient) InteractedMovieIDs(ctx context.Context, userID string) (map[string]bool, error) {
-	params := url.Values{}
-	params.Set("select", "movie_id")
-	params.Set("user_id", "eq."+userID)
-	params.Set("limit", "1000")
-
-	var rows []struct {
-		MovieID string `json:"movie_id"`
-	}
-	if err := c.doGet(ctx, "interactions", params, &rows); err != nil {
-		return nil, fmt.Errorf("fetching interacted titles for user %s: %w", userID, err)
-	}
-	seen := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		seen[row.MovieID] = true
-	}
-	return seen, nil
 }
 
 // LikedMatch pairs a recommended title with the closest title the user liked.

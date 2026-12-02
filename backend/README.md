@@ -171,7 +171,7 @@ The response includes a `source` field so the frontend knows what it got:
 }
 ```
 
-Titles the user already liked, watched, disliked, or skipped are excluded; the pipeline over-fetches from pgvector to keep 50 candidates. Each pick carries an explanation:
+Titles the user already liked, watched, disliked, or skipped are excluded inside the `match_movies_for_user` RPC, so retrieval always returns 50 unseen candidates. Each pick carries an explanation:
 - `similarity` is the cosine similarity to the taste vector.
 - `because_you_liked` is the liked title closest to the pick, from the `nearest_liked_titles` RPC.
 - `factors` are the ranker's SHAP contributions.
@@ -263,7 +263,7 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 
 RequestID and ClientIP come first so the logger and rate limiter see the request ID and the real client IP.
 
-**Two-stage pipeline wiring.** The recommend handler checks `GetUserEmbedding` first. No embedding means cold start, so it returns popular movies immediately and skips the whole pipeline. If an embedding exists, it calls `MatchMovies` (pgvector RPC, 50 candidates), then POSTs those to the Python ranker. If the ranker is down, candidates come back in similarity order. The frontend doesn't need to know about the failure.
+**Two-stage pipeline wiring.** The taste vector never leaves Supabase. Each like or watch calls `refresh_user_embedding`, which rebuilds the vector in SQL, and `/recommend` calls `match_movies_for_user` (50 unseen candidates near the stored vector) while it loads the ranker's user features. No rows means cold start, so the handler serves popular titles from the in-memory cache and skips the pipeline. Otherwise it POSTs the candidates to the Python ranker while it looks up the nearest liked title for each one. If the ranker is down, candidates come back in similarity order. The frontend doesn't need to know about the failure.
 
 **Graceful degradation.** A `PopularMoviesCache` holds the top 50 movies in memory, refreshed hourly. When Supabase is unreachable, `/movies`, `/search`, `/discover`, and `/recommend` all fall back to this cache instead of returning 500s. Search does a basic title substring match against cached movies. This keeps the site functional during database maintenance or outages.
 

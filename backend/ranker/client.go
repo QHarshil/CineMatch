@@ -1,6 +1,6 @@
 // Package ranker provides an HTTP client for the Python ranking microservice.
 //
-// The Go backend calls Rank() after Stage-1 retrieval (match_movies RPC)
+// The Go backend calls Rank() after Stage-1 retrieval (match_movies_for_user RPC)
 // to re-score candidates using the feature-weighted ranker. If the ranker
 // is unreachable or errors, the caller should fall back to similarity order.
 package ranker

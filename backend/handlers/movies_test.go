@@ -26,19 +26,10 @@ type stubQuerier struct {
 	deleteRating             func(ctx context.Context, userID, movieID string) error
 	getUserMovieRating       func(ctx context.Context, userID, movieID string) (*db.RatingRow, error)
 	countUserInteractions    func(ctx context.Context, userID string) (int, error)
-	getUserEmbedding         func(ctx context.Context, userID string) ([]float32, error)
-	matchMovies              func(ctx context.Context, emb []float32, limit int) ([]db.MovieCandidate, error)
+	matchMoviesForUser       func(ctx context.Context, userID string, limit int) ([]db.MovieCandidate, error)
 	refreshUserEmbedding     func(ctx context.Context, userID string) error
 	userInteractionStats     func(ctx context.Context, userID string) (db.UserStats, error)
-	interactedMovieIDs       func(ctx context.Context, userID string) (map[string]bool, error)
 	nearestLikedTitles       func(ctx context.Context, userID string, movieIDs []string) ([]db.LikedMatch, error)
-}
-
-func (s *stubQuerier) InteractedMovieIDs(ctx context.Context, userID string) (map[string]bool, error) {
-	if s.interactedMovieIDs == nil {
-		return nil, nil
-	}
-	return s.interactedMovieIDs(ctx, userID)
 }
 
 func (s *stubQuerier) NearestLikedTitles(ctx context.Context, userID string, movieIDs []string) ([]db.LikedMatch, error) {
@@ -78,11 +69,8 @@ func (s *stubQuerier) GetUserMovieRating(ctx context.Context, userID, movieID st
 func (s *stubQuerier) CountUserInteractions(ctx context.Context, userID string) (int, error) {
 	return s.countUserInteractions(ctx, userID)
 }
-func (s *stubQuerier) GetUserEmbedding(ctx context.Context, userID string) ([]float32, error) {
-	return s.getUserEmbedding(ctx, userID)
-}
-func (s *stubQuerier) MatchMovies(ctx context.Context, emb []float32, limit int) ([]db.MovieCandidate, error) {
-	return s.matchMovies(ctx, emb, limit)
+func (s *stubQuerier) MatchMoviesForUser(ctx context.Context, userID string, limit int) ([]db.MovieCandidate, error) {
+	return s.matchMoviesForUser(ctx, userID, limit)
 }
 func (s *stubQuerier) RefreshUserEmbedding(ctx context.Context, userID string) error {
 	if s.refreshUserEmbedding == nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/middleware"
@@ -12,9 +13,8 @@ import (
 )
 
 const (
-	retrievalCandidateCount = 50  // Stage-1: candidates passed to the ranker
-	maxRetrievalCount       = 150 // upper bound when over-fetching to replace seen titles
-	recommendedMovieCount   = 20  // final count returned after ranking
+	retrievalCandidateCount = 50 // Stage-1: candidates passed to the ranker
+	recommendedMovieCount   = 20 // final count returned after ranking
 )
 
 // MovieRanker re-scores Stage-1 candidates via the Python ranker service.
@@ -26,10 +26,8 @@ type MovieRanker interface {
 // RecommendationStore is the data the pipeline reads. Implemented by
 // db.SupabaseClient.
 type RecommendationStore interface {
-	GetUserEmbedding(ctx context.Context, userID string) ([]float32, error)
+	MatchMoviesForUser(ctx context.Context, userID string, limit int) ([]db.MovieCandidate, error)
 	ListMovies(ctx context.Context, limit, offset int) ([]db.Movie, error)
-	InteractedMovieIDs(ctx context.Context, userID string) (map[string]bool, error)
-	MatchMovies(ctx context.Context, queryEmbedding []float32, limit int) ([]db.MovieCandidate, error)
 	UserInteractionStats(ctx context.Context, userID string) (db.UserStats, error)
 	NearestLikedTitles(ctx context.Context, userID string, movieIDs []string) ([]db.LikedMatch, error)
 }
@@ -67,10 +65,10 @@ func (e pipelineError) Error() string { return string(e) }
 
 // RecommendationPipeline runs the two-stage pipeline:
 //
-//	Stage 1: fetch user embedding -> match_movies RPC -> top-50 candidates
+//	Stage 1: match_movies_for_user RPC -> top-50 unseen titles near the taste vector
 //	Stage 2: POST candidates to Python ranker -> re-scored top-20
 //
-// Cold-start fallback: users without an embedding receive popular movies.
+// Cold-start fallback: users without a taste vector receive popular movies.
 // Ranker fallback: if the ranker is unreachable, candidates are returned
 // in their original cosine-similarity order so recommendations stay available.
 // Shared by GET /recommend and the assistant's recommendations tool.
@@ -85,79 +83,88 @@ func NewRecommendationPipeline(store RecommendationStore, movieRanker MovieRanke
 	return &RecommendationPipeline{store: store, ranker: movieRanker, cache: cache}
 }
 
-// Recommend returns the user's ranked feed.
+// Recommend returns the user's ranked feed. Reads that do not depend on each
+// other run concurrently: retrieval with the ranker's user features, then
+// ranking with the liked-title lookup for every candidate.
 func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (Recommendation, error) {
-	embedding, err := p.store.GetUserEmbedding(ctx, userID)
+	var wg sync.WaitGroup
+	var stats db.UserStats
+	var statsErr error
+	wg.Go(func() { stats, statsErr = p.store.UserInteractionStats(ctx, userID) })
+	candidates, err := p.store.MatchMoviesForUser(ctx, userID, retrievalCandidateCount)
+	wg.Wait()
 	if err != nil {
 		// Supabase unreachable: serve cached popular movies instead of failing.
-		slog.Warn("supabase unreachable for user embedding, serving cached popular", "error", err)
+		slog.Warn("stage-1 retrieval failed, serving cached popular", "error", err)
 		if cached := p.cache.Get(); cached != nil {
 			return popularMoviesResponse(cached[:min(recommendedMovieCount, len(cached))]), nil
 		}
-		return Recommendation{}, pipelineError("failed to load user profile")
-	}
-
-	if embedding == nil {
-		movies, err := p.store.ListMovies(ctx, recommendedMovieCount, 0)
-		if err != nil {
-			slog.Warn("supabase unreachable for cold-start popular, serving cache", "error", err)
-			if cached := p.cache.Get(); cached != nil {
-				return popularMoviesResponse(cached[:min(recommendedMovieCount, len(cached))]), nil
-			}
-			return Recommendation{}, pipelineError("failed to load recommendations")
-		}
-		return popularMoviesResponse(movies), nil
-	}
-
-	// Titles the user already rated sit close to their taste vector and would
-	// crowd the top of the feed, so fetch extra and drop them.
-	seen, err := p.store.InteractedMovieIDs(ctx, userID)
-	if err != nil {
-		slog.Warn("failed to load interacted titles, not excluding them", "error", err)
-	}
-	fetch := min(retrievalCandidateCount+len(seen), maxRetrievalCount)
-	candidates, err := p.store.MatchMovies(ctx, embedding, fetch)
-	if err != nil {
 		return Recommendation{}, pipelineError("failed to retrieve candidates")
 	}
-	candidates = excludeSeen(candidates, seen, retrievalCandidateCount)
-
-	stats, statsErr := p.store.UserInteractionStats(ctx, userID)
+	if len(candidates) == 0 {
+		return p.coldStart(ctx)
+	}
 	if statsErr != nil {
 		slog.Warn("failed to load user stats for ranker, using defaults", "error", statsErr)
 		stats = db.UserStats{LikeRatio: 0.5}
 	}
 
+	var liked map[string]*LikedTitle
+	wg.Go(func() { liked = p.nearestLiked(ctx, userID, candidates) })
 	ranked, err := p.ranker.Rank(ctx, candidates, recommendedMovieCount, ranker.UserContext{
 		LikeRatio:        stats.LikeRatio,
 		InteractionCount: stats.Total,
 	})
+	wg.Wait()
 	if err != nil {
 		slog.Warn("ranker unavailable, falling back to similarity order", "error", err)
 		feed := similarityFallback(candidates, recommendedMovieCount)
-		feed.Explanations = p.explain(ctx, userID, candidates, feed.Movies, nil)
+		feed.Explanations = explain(candidates, feed.Movies, nil, liked)
 		return feed, nil
 	}
 	feed := rankedResponse(candidates, ranked)
-	feed.Explanations = p.explain(ctx, userID, candidates, feed.Movies, ranked)
+	feed.Explanations = explain(candidates, feed.Movies, ranked, liked)
 	return feed, nil
 }
 
-// excludeSeen drops titles the user has interacted with and caps the list.
-func excludeSeen(candidates []db.MovieCandidate, seen map[string]bool, limit int) []db.MovieCandidate {
-	kept := make([]db.MovieCandidate, 0, min(len(candidates), limit))
-	for _, c := range candidates {
-		if !seen[c.ID] && len(kept) < limit {
-			kept = append(kept, c)
-		}
+// coldStart serves popular titles to a user without a taste vector. The
+// cache holds the same popularity order, so the database is read only when
+// the cache is empty.
+func (p *RecommendationPipeline) coldStart(ctx context.Context) (Recommendation, error) {
+	if cached := p.cache.Get(); cached != nil {
+		return popularMoviesResponse(cached[:min(recommendedMovieCount, len(cached))]), nil
 	}
-	return kept
+	movies, err := p.store.ListMovies(ctx, recommendedMovieCount, 0)
+	if err != nil {
+		slog.Warn("failed to load popular titles for cold start", "error", err)
+		return Recommendation{}, pipelineError("failed to load recommendations")
+	}
+	return popularMoviesResponse(movies), nil
+}
+
+// nearestLiked finds the liked title closest to each candidate. It runs on
+// all candidates so it can overlap the ranker call. It is best effort: on
+// failure the explanations still carry similarity and factors.
+func (p *RecommendationPipeline) nearestLiked(ctx context.Context, userID string, candidates []db.MovieCandidate) map[string]*LikedTitle {
+	ids := make([]string, len(candidates))
+	for i, c := range candidates {
+		ids[i] = c.ID
+	}
+	matches, err := p.store.NearestLikedTitles(ctx, userID, ids)
+	if err != nil {
+		slog.Warn("failed to find nearest liked titles", "error", err)
+		return nil
+	}
+	liked := make(map[string]*LikedTitle, len(matches))
+	for _, m := range matches {
+		liked[m.MovieID] = &LikedTitle{ID: m.LikedID, Title: m.LikedTitle, Similarity: m.Similarity}
+	}
+	return liked
 }
 
 // explain builds per-title explanations from retrieval similarity, ranker
-// factors, and the closest liked title. The liked-title lookup is best effort:
-// on failure the explanations still carry similarity and factors.
-func (p *RecommendationPipeline) explain(ctx context.Context, userID string, candidates []db.MovieCandidate, movies []db.Movie, ranked *ranker.RankResponse) map[string]Explanation {
+// factors, and the closest liked title.
+func explain(candidates []db.MovieCandidate, movies []db.Movie, ranked *ranker.RankResponse, liked map[string]*LikedTitle) map[string]Explanation {
 	similarity := make(map[string]float64, len(candidates))
 	for _, c := range candidates {
 		similarity[c.ID] = c.Similarity
@@ -168,23 +175,9 @@ func (p *RecommendationPipeline) explain(ctx context.Context, userID string, can
 			factors[r.MovieID] = r.Factors
 		}
 	}
-
-	ids := make([]string, len(movies))
-	for i, m := range movies {
-		ids[i] = m.ID
-	}
-	liked := map[string]*LikedTitle{}
-	if matches, err := p.store.NearestLikedTitles(ctx, userID, ids); err != nil {
-		slog.Warn("failed to find nearest liked titles", "error", err)
-	} else {
-		for _, m := range matches {
-			liked[m.MovieID] = &LikedTitle{ID: m.LikedID, Title: m.LikedTitle, Similarity: m.Similarity}
-		}
-	}
-
 	out := make(map[string]Explanation, len(movies))
-	for _, id := range ids {
-		out[id] = Explanation{Similarity: similarity[id], BecauseYouLiked: liked[id], Factors: factors[id]}
+	for _, m := range movies {
+		out[m.ID] = Explanation{Similarity: similarity[m.ID], BecauseYouLiked: liked[m.ID], Factors: factors[m.ID]}
 	}
 	return out
 }

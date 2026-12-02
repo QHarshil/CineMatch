@@ -1,0 +1,13 @@
+-- Records which model produced each title's embedding. Query vectors are
+-- compared only with catalog vectors from the same model, so moving the
+-- catalog from text-embedding-3-small to gemini-embedding-001 re-embeds every
+-- row in place. The re-embed selects rows whose value is not the new model, so
+-- a stopped run restarts where it left off. Null means the row was written
+-- before this migration, by text-embedding-3-small.
+--
+-- Apply before running a seeder that writes the column: PostgREST rejects an
+-- upsert that names an unknown column.
+--
+-- 0013 grants anon and authenticated a fixed list of columns, and a new column
+-- is not added to it. Clients have no use for the model name, so it stays out.
+alter table public.movies add column if not exists embedding_model text;

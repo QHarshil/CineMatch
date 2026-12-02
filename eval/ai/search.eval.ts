@@ -11,7 +11,10 @@
  * is relevant when its TMDB genres include the target genre. That label comes
  * from metadata the rankers never see, so no mode is graded on its own signal.
  *
- * Usage: node search.eval.ts   (needs SUPABASE_URL, SUPABASE_SECRET_KEY, OPENAI_API_KEY)
+ * Queries are embedded like the backend embeds them (env.ts embed), 33 calls
+ * per run, well under the Gemini free tier's 100 a minute.
+ *
+ * Usage: node search.eval.ts   (needs SUPABASE_URL, SUPABASE_SECRET_KEY, GEMINI_API_KEY)
  */
 
 import { callRpc, embed, selectRows, writeReport } from "./env.ts";

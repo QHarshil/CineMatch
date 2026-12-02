@@ -1,7 +1,7 @@
 // Package search runs natural-language retrieval over the catalog. It embeds
 // the query when an embedder is available and degrades to keyword and title
-// matching when it is not, so search keeps working without an OpenAI key or
-// after the daily embedding budget is spent.
+// matching when it is not, so search keeps working without an embedding key,
+// after the daily embedding budget is spent, or when Gemini answers 429.
 package search
 
 import (

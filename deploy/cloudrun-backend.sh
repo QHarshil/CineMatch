@@ -42,7 +42,9 @@ JWT_SECRET="$(get JWT_SECRET)"
 SUPABASE_URL="$(get SUPABASE_URL)"
 SUPABASE_SECRET_KEY="$(get SUPABASE_SECRET_KEY)"
 OMDB_API_KEY="$(get OMDB_API_KEY)" # optional; enables IMDb/Rotten Tomatoes ratings
-OPENAI_API_KEY="$(get OPENAI_API_KEY)" # optional; enables embedding-based search
+# Optional; enables embedding-based search. Use a key from a Google Cloud
+# project with no billing account, so calls past the free quota get 429.
+GEMINI_API_KEY="$(get GEMINI_API_KEY)"
 # The assistant model for production. LLM_* in .env usually points at a local
 # Ollama, so production reads DEPLOY_LLM_*. Unset runs the assistant search-only.
 DEPLOY_LLM_BASE_URL="$(get DEPLOY_LLM_BASE_URL)"
@@ -81,7 +83,7 @@ add_optional() {
   fi
 }
 add_optional OMDB_API_KEY "$OMDB_API_KEY"
-add_optional OPENAI_API_KEY "$OPENAI_API_KEY"
+add_optional GEMINI_API_KEY "$GEMINI_API_KEY"
 add_optional LLM_BASE_URL "$DEPLOY_LLM_BASE_URL"
 add_optional LLM_MODEL "$DEPLOY_LLM_MODEL"
 add_optional LLM_API_KEY "$DEPLOY_LLM_API_KEY"

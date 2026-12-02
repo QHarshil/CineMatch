@@ -34,7 +34,7 @@ flowchart LR
         recommend["/recommend<br/>two-stage pipeline"]
     end
 
-    discover --> embed["OpenAI embeddings<br/>LRU + daily cap"]
+    discover --> embed["Gemini embeddings<br/>LRU + daily cap"]
     assistant -- "tool calls" --> llm["LLM provider<br/>Gemini / Ollama"]
     assistant --> discover
     assistant --> recommend
@@ -93,11 +93,11 @@ LambdaMART is 14% ahead of popularity on held-out synthetic users, with a 0.9 ms
 
 ## Run it locally
 
-You need Go 1.27+, Node 24+, Python 3.13+, a Supabase project, a TMDB read token, and an OpenAI key for embeddings. For the assistant, install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`.
+You need Go 1.27+, Node 24+, Python 3.13+, a Supabase project, a TMDB read token, and a Gemini API key for embeddings from a Google Cloud project with no billing account, so calls past the free quota get 429 instead of a bill. For the assistant, install [Ollama](https://ollama.com) and run `ollama pull qwen3:8b`.
 
 1. Apply `migrations/` to Supabase in order.
 2. `cp .env.example .env` and fill in the keys. `JWT_SECRET` is the project's legacy JWT secret (Supabase settings, JWT Keys); the API verifies tokens with the project's JWKS and uses the secret for older HS256 tokens and as the IP hash key. `LLM_*` already point at Ollama.
-3. Seed the catalog: `cd scripts && go run seed_movies.go --media both --count 700`.
+3. Seed the catalog: `cd scripts && go run . --media both --count 700`. The free tier embeds about 1,000 titles a day, so the seed saves the rest without vectors; run `go run . --reembed` the next day to fill them in.
 4. Start each service in its own terminal:
 
 ```bash

@@ -81,15 +81,7 @@ func main() {
 	}
 	ratingsCache := omdb.NewCache(24*time.Hour, 15*time.Minute)
 
-	// Query vectors must come from the model that embedded the catalog, so they
-	// use OpenAI. Without a key, search runs keyword and title matching only.
-	var queryEmbedder embed.Embedder
-	if openAIKey := os.Getenv("OPENAI_API_KEY"); openAIKey != "" {
-		queryEmbedder = embed.NewBudgeted(embed.NewClient(openAIKey, envString("EMBED_MODEL", embed.DefaultModel)), envInt("EMBED_DAILY_LIMIT", 5000), 1000)
-	} else {
-		slog.Info("OPENAI_API_KEY not set, search runs keyword-only")
-	}
-	titleSearch := search.NewService(supabase, queryEmbedder)
+	titleSearch := search.NewService(supabase, newQueryEmbedder())
 	recommendations := handlers.NewRecommendationPipeline(supabase, movieRanker, popularCache)
 
 	// The assistant speaks the OpenAI chat API, so LLM_BASE_URL can point at
@@ -204,6 +196,25 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("server stopped cleanly")
+}
+
+// defaultEmbedDailyLimit sits just under the Gemini free tier's 1,000
+// embedding requests a day.
+const defaultEmbedDailyLimit = 950
+
+// newQueryEmbedder returns the query embedder, or nil when GEMINI_API_KEY is
+// unset, which runs search on keyword and title matching only. The key belongs
+// to a Google Cloud project without billing, so past the free quota Google
+// answers 429 instead of billing, and search falls back the same way. Query
+// vectors must come from the model that embedded the catalog.
+func newQueryEmbedder() embed.Embedder {
+	key := os.Getenv("GEMINI_API_KEY")
+	if key == "" {
+		slog.Info("GEMINI_API_KEY not set, search runs keyword-only")
+		return nil
+	}
+	client := embed.NewClient(key, envString("EMBED_MODEL", embed.DefaultModel))
+	return embed.NewBudgeted(client, envInt("EMBED_DAILY_LIMIT", defaultEmbedDailyLimit), 1000)
 }
 
 // envString reads a setting, falling back to def when unset.

@@ -4,19 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func vectorJSON(dims int) string {
+const testKey = "AIzaTestKey-not-a-real-key"
+
+func vectorJSON(dims int, value string) string {
 	vals := make([]string, dims)
 	for i := range vals {
-		vals[i] = "0.01"
+		vals[i] = value
 	}
-	return `{"data":[{"embedding":[` + strings.Join(vals, ",") + `]}]}`
+	return `{"embedding":{"values":[` + strings.Join(vals, ",") + `]}}`
 }
 
 func TestClientEmbed(t *testing.T) {
@@ -24,32 +28,73 @@ func TestClientEmbed(t *testing.T) {
 		name    string
 		status  int
 		body    string
-		wantErr string
+		wantErr []string
 	}{
-		{name: "returns the vector", status: http.StatusOK, body: vectorJSON(Dimensions)},
-		{name: "surfaces the API error message", status: http.StatusTooManyRequests, body: `{"error":{"message":"rate limit reached"}}`, wantErr: "rate limit reached"},
-		{name: "rejects a wrong-sized vector", status: http.StatusOK, body: vectorJSON(8), wantErr: "1536-dim"},
+		{name: "returns a normalized vector", status: http.StatusOK, body: vectorJSON(Dimensions, "0.5")},
+		{name: "rejects a full-size vector", status: http.StatusOK, body: vectorJSON(3072, "0.5"), wantErr: []string{"1536-dim", "got 3072"}},
+		{name: "rejects a short vector", status: http.StatusOK, body: vectorJSON(8, "0.5"), wantErr: []string{"1536-dim"}},
+		{name: "rejects a zero vector", status: http.StatusOK, body: vectorJSON(Dimensions, "0"), wantErr: []string{"norm"}},
+		{
+			name:    "reports a free-tier 429",
+			status:  http.StatusTooManyRequests,
+			body:    `{"error":{"code":429,"message":"You exceeded your current quota.","status":"RESOURCE_EXHAUSTED"}}`,
+			wantErr: []string{"HTTP 429", "RESOURCE_EXHAUSTED", "exceeded your current quota"},
+		},
+		{name: "reports a 5xx with a JSON body", status: http.StatusInternalServerError, body: `{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}`, wantErr: []string{"HTTP 500", "INTERNAL"}},
+		{name: "reports a 5xx with an HTML body", status: http.StatusBadGateway, body: "<html>bad gateway</html>", wantErr: []string{"HTTP 502", "Bad Gateway"}},
+		{
+			name:    "redacts a key echoed in an error body",
+			status:  http.StatusBadRequest,
+			body:    `{"error":{"code":400,"message":"API key not valid: ` + testKey + `","status":"INVALID_ARGUMENT"}}`,
+			wantErr: []string{"HTTP 400", "[redacted]"},
+		},
+		{name: "rejects an undecodable success body", status: http.StatusOK, body: "not json", wantErr: []string{"decoding"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var gotReq embeddingRequest
+			var calls atomic.Int32
+			var gotReq embedContentRequest
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/embeddings" || r.Header.Get("Authorization") != "Bearer test-key" {
-					t.Errorf("unexpected request %s %q", r.URL.Path, r.Header.Get("Authorization"))
+				calls.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != "/models/gemini-embedding-001:embedContent" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
 				}
-				_ = json.NewDecoder(r.Body).Decode(&gotReq)
+				if got := r.Header.Get("x-goog-api-key"); got != testKey {
+					t.Errorf("x-goog-api-key = %q", got)
+				}
+				if strings.Contains(r.URL.RawQuery, testKey) || r.Header.Get("Authorization") != "" {
+					t.Errorf("key sent outside x-goog-api-key: query %q", r.URL.RawQuery)
+				}
+				if err := json.NewDecoder(r.Body).Decode(&gotReq); err != nil {
+					t.Errorf("decoding request: %v", err)
+				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
 
-			c := NewClient("test-key", DefaultModel)
+			c := NewClient(testKey, DefaultModel)
 			c.baseURL = srv.URL
 			vec, err := c.Embed(context.Background(), "slow-burn sci-fi")
 
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("error = %v, want containing %q", err, tc.wantErr)
+			if calls.Load() != 1 {
+				t.Errorf("upstream calls = %d, want 1 (no retries)", calls.Load())
+			}
+			if gotReq.TaskType != "RETRIEVAL_QUERY" || gotReq.OutputDimensionality != Dimensions ||
+				len(gotReq.Content.Parts) != 1 || gotReq.Content.Parts[0].Text != "slow-burn sci-fi" {
+				t.Errorf("request body = %+v", gotReq)
+			}
+			if tc.wantErr != nil {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				for _, want := range tc.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not contain %q", err, want)
+					}
+				}
+				if strings.Contains(err.Error(), testKey) {
+					t.Errorf("error leaks the key: %q", err)
 				}
 				return
 			}
@@ -57,12 +102,71 @@ func TestClientEmbed(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(vec) != Dimensions {
-				t.Errorf("len = %d, want %d", len(vec), Dimensions)
+				t.Fatalf("len = %d, want %d", len(vec), Dimensions)
 			}
-			if gotReq.Model != DefaultModel || gotReq.Input != "slow-burn sci-fi" {
-				t.Errorf("request = %+v", gotReq)
+			var sum float64
+			for _, x := range vec {
+				sum += float64(x) * float64(x)
+			}
+			if math.Abs(sum-1) > 1e-5 {
+				t.Errorf("squared norm = %v, want 1", sum)
+			}
+			if want := float32(1 / math.Sqrt(Dimensions)); math.Abs(float64(vec[0]-want)) > 1e-6 {
+				t.Errorf("vec[0] = %v, want %v", vec[0], want)
 			}
 		})
+	}
+}
+
+func TestClientEmbedTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c := NewClient(testKey, DefaultModel)
+	if c.httpClient.Timeout != 5*time.Second {
+		t.Errorf("timeout = %v, want 5s", c.httpClient.Timeout)
+	}
+	c.baseURL = srv.URL
+	c.httpClient.Timeout = 50 * time.Millisecond
+
+	start := time.Now()
+	_, err := c.Embed(context.Background(), "anything")
+	if err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("took %v, want the client timeout", elapsed)
+	}
+	if strings.Contains(err.Error(), testKey) {
+		t.Errorf("error leaks the key: %q", err)
+	}
+}
+
+func TestClientEmbedKeepsCancellation(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c := NewClient(testKey, DefaultModel)
+	c.baseURL = srv.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	// search.Service returns a cancelled request instead of falling back.
+	if _, err := c.Embed(ctx, "anything"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestNewClientAcceptsModelResourceName(t *testing.T) {
+	if got := NewClient(testKey, "models/gemini-embedding-001").model; got != DefaultModel {
+		t.Errorf("model = %q, want %q", got, DefaultModel)
 	}
 }
 

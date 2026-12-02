@@ -69,10 +69,11 @@ ALLOWED_ORIGINS=https://cinematch.harshilc.com bash deploy/cloudrun-backend.sh
 
 | `.env` key | Effect in production |
 |------------|----------------------|
-| `OPENAI_API_KEY` | Embedding search on `/discover`; keyword-only without it |
+| `GEMINI_API_KEY` | Query embeddings with `gemini-embedding-001` for `/discover`; keyword-only without it. Create it in a Google Cloud project with no billing account (see below) |
+| `EMBED_MODEL` | Optional; defaults to `gemini-embedding-001` and must match the model that embedded the catalog |
 | `DEPLOY_LLM_BASE_URL`, `DEPLOY_LLM_MODEL`, `DEPLOY_LLM_API_KEY` | The assistant model; search-only answers without them |
 | `DEPLOY_LLM_REASONING_EFFORT` | Set only if the provider accepts `reasoning_effort` |
-| `ASSISTANT_*_DAILY_*`, `EMBED_DAILY_LIMIT` | Budgets; match them to the provider's free tier |
+| `ASSISTANT_*_DAILY_*`, `EMBED_DAILY_LIMIT` | Budgets; match them to the provider's free tier. `EMBED_DAILY_LIMIT` defaults to 950, under Gemini's 1,000 embedding requests a day |
 | `OMDB_API_KEY` | IMDb and Rotten Tomatoes ratings |
 
 `LLM_*` in `.env` points at a local Ollama for development, so production reads
@@ -160,6 +161,75 @@ Moving a public deployment behind the Worker:
 4. Run `deploy/cloudrun-backend.sh` right away. Between steps 2 and 4 every
    request reaches the backend from Cloudflare's addresses, so users share
    rate-limit buckets.
+
+### Embeddings: a Gemini key without billing
+
+Catalog and query embeddings use `gemini-embedding-001` at 1536 dimensions.
+Create the key in AI Studio inside a Google Cloud project that has no billing
+account, not the Cloud Run project. On a project without billing the Gemini
+API stays on the free tier (for this model, 100 requests a minute, 30,000
+tokens a minute and 1,000 requests a day), and a call past it gets 429 instead
+of a bill. Linking a billing account to that project moves it to the paid tier. On a
+429, a timeout or any other embedding error, search runs on keyword and title
+matching only.
+
+The backend caps itself at `EMBED_DAILY_LIMIT` (950) calls per UTC day, and
+cached queries are free. Google's daily count resets at midnight Pacific, so
+the two windows overlap; calls past Google's quota only produce 429s. The
+monthly catalog refresh draws on the same quota, about 200 texts.
+
+### Switching embeddings from OpenAI to Gemini
+
+Query vectors are only comparable with catalog vectors from the same model, so
+the catalog moves first and the backend second. Put the new key in `.env` and
+in the GitHub repository secrets as `GEMINI_API_KEY` before you start; the
+monthly refresh reads it.
+
+1. Apply `migrations/0016_embedding_model.sql` in the Supabase SQL editor. It
+   adds `movies.embedding_model`, which the seeder and the re-embed write.
+2. Re-embed the catalog with the new key:
+
+   ```bash
+   cd scripts
+   go run . --reembed --dry-run   # rows to re-embed, run time, free-tier days
+   go run . --reembed
+   ```
+
+   About 2,000 titles take two free-tier days, about 11 minutes of run time on
+   each. When it stops on a 429, run it again after midnight Pacific; it skips
+   finished rows. It is done when it logs `catalog re-embedded` and
+   `taste vectors rebuilt`.
+3. Verify every row:
+
+   ```sql
+   select embedding_model, count(*), count(*) filter (where embedding is null) as without_vector
+   from public.movies
+   group by 1;
+   ```
+
+   Expect one row, `gemini-embedding-001`, with `without_vector` at 0.
+4. Deploy the backend with `deploy/cloudrun-backend.sh`. It reads
+   `GEMINI_API_KEY` from `.env`.
+5. Remove `OPENAI_API_KEY` from the GitHub secrets and from `.env`, then revoke
+   it in the OpenAI dashboard. `--env-vars-file` replaces every variable on the
+   service, so step 4 already removed it from Cloud Run. List the names to
+   confirm without printing values:
+
+   ```bash
+   gcloud run services describe cinematch-backend --region us-central1 --format=json \
+     | jq -r '.spec.template.spec.containers[0].env[].name'
+   ```
+
+Between steps 2 and 4 the deployed backend still embeds queries with
+`text-embedding-3-small` while the catalog holds a mix of both models. A
+re-embedded title scores close to random against an OpenAI query vector, so
+the semantic ranker in `/discover` returns noise for them, and once the
+re-embed finishes it returns noise for every title. Keyword and title matching
+are unaffected, and reciprocal rank fusion still puts exact titles and typo
+matches first. For You and similar titles compare catalog vectors with each
+other, so they are mixed during step 2 and consistent once the re-embed has
+rebuilt the taste vectors. Keep the window short by deploying as soon as step 3
+passes.
 
 ## 3. Point the frontend at the new backend
 

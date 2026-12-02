@@ -45,19 +45,48 @@ export async function selectRows<T>(table: string, query: string): Promise<T[]> 
   }
 }
 
-/** Embeds text with the model that embedded the catalog. */
-export async function embed(text: string): Promise<number[]> {
-  const res = await fetch("https://api.openai.com/v1/embeddings", {
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+/** The size of movies.embedding, vector(1536). */
+export const EMBEDDING_DIMENSIONS = 1536;
+
+/**
+ * Scales a vector to unit length. gemini-embedding-001 normalizes only its
+ * full 3072-dim output, and the backend and seeder normalize the same way.
+ */
+export function normalizeVector(values: number[]): number[] {
+  const norm = Math.sqrt(values.reduce((sum, x) => sum + x * x, 0));
+  if (!Number.isFinite(norm) || norm === 0) throw new Error(`embedding norm is ${norm}`);
+  return values.map((x) => x / norm);
+}
+
+/**
+ * Embeds a search query the way the backend does: EMBED_MODEL (default
+ * gemini-embedding-001) with RETRIEVAL_QUERY, 1536 dimensions, normalized.
+ * The catalog was embedded with the same model as RETRIEVAL_DOCUMENT.
+ */
+export async function embed(text: string, fetchFn: typeof fetch = fetch): Promise<number[]> {
+  const key = requireEnv("GEMINI_API_KEY");
+  const model = (process.env.EMBED_MODEL || "gemini-embedding-001").replace(/^models\//, "");
+  const res = await fetchFn(`${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:embedContent`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${requireEnv("OPENAI_API_KEY")}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ model: "text-embedding-3-small", input: text }),
+    // A header keeps the key out of the URL, which fetch errors can include.
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      content: { parts: [{ text }] },
+      taskType: "RETRIEVAL_QUERY",
+      outputDimensionality: EMBEDDING_DIMENSIONS,
+    }),
   });
-  if (!res.ok) throw new Error(`embeddings: HTTP ${res.status} ${await res.text()}`);
-  const body = (await res.json()) as { data: Array<{ embedding: number[] }> };
-  return body.data[0].embedding;
+  if (!res.ok) {
+    const detail = (await res.text()).replaceAll(key, "[redacted]").slice(0, 300);
+    throw new Error(`embeddings: HTTP ${res.status} ${detail}`);
+  }
+  const body = (await res.json()) as { embedding?: { values?: number[] } };
+  const values = body.embedding?.values ?? [];
+  if (values.length !== EMBEDDING_DIMENSIONS) {
+    throw new Error(`embeddings: expected ${EMBEDDING_DIMENSIONS} dimensions, got ${values.length}`);
+  }
+  return normalizeVector(values);
 }
 
 /**

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -199,5 +202,69 @@ func TestParseLanguages(t *testing.T) {
 		if got := parseLanguages(tc.in); strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("parseLanguages(%q) = %v, want %v", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestCatalogRows(t *testing.T) {
+	items := []tmdbItem{
+		{ID: 1, mediaType: "movie", Title: "Heat", Overview: "A heist.", GenreIDs: []int{28}, ReleaseDate: "1995-12-15"},
+		{ID: 2, mediaType: "tv", Name: "Severance", FirstAirDate: "2022-02-18"},
+		{ID: 3, mediaType: "movie", Title: "Arrival"},
+	}
+	vectors := [][]float64{{1}, {0, 1}}
+	embedded, unembedded := catalogRows(items, vectors, map[int]string{28: "Action"}, "gemini-embedding-001")
+
+	if len(embedded) != 2 || len(unembedded) != 1 {
+		t.Fatalf("embedded %d, unembedded %d, want 2 and 1", len(embedded), len(unembedded))
+	}
+	heat := embedded[0]
+	if heat.TmdbID != 1 || heat.Title != "Heat" || heat.ReleaseYear != 1995 || heat.Genres[0] != "Action" ||
+		heat.EmbeddingModel != "gemini-embedding-001" || len(heat.Embedding) != 1 {
+		t.Errorf("embedded[0] = %+v", heat)
+	}
+	if embedded[1].Title != "Severance" || embedded[1].MediaType != "tv" || len(embedded[1].Embedding) != 2 {
+		t.Errorf("embedded[1] = %+v", embedded[1])
+	}
+	if unembedded[0].TmdbID != 3 {
+		t.Errorf("unembedded[0] = %+v", unembedded[0])
+	}
+}
+
+// A title saved without a vector must not send the embedding columns, or the
+// upsert would overwrite an existing title's vector with null.
+func TestUpsertMoviesSendsOnlyRowColumns(t *testing.T) {
+	var bodies [][]map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("on_conflict") != "tmdb_id,media_type" {
+			t.Errorf("on_conflict = %q", r.URL.Query().Get("on_conflict"))
+		}
+		var rows []map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&rows); err != nil {
+			t.Errorf("decoding upsert: %v", err)
+		}
+		bodies = append(bodies, rows)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	row := movieRow{TmdbID: 1, MediaType: "movie", Title: "Heat"}
+	if _, err := upsertMovies(srv.Client(), srv.URL, "service-key", []movieRow{row}); err != nil {
+		t.Fatal(err)
+	}
+	withVector := embeddedMovieRow{movieRow: row, Embedding: []float64{1}, EmbeddingModel: "gemini-embedding-001"}
+	if _, err := upsertMovies(srv.Client(), srv.URL, "service-key", []embeddedMovieRow{withVector}); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(bodies) != 2 {
+		t.Fatalf("upserts = %d, want 2", len(bodies))
+	}
+	for _, column := range []string{"embedding", "embedding_model"} {
+		if _, ok := bodies[0][0][column]; ok {
+			t.Errorf("metadata-only upsert sent %s", column)
+		}
+	}
+	if bodies[1][0]["embedding_model"] != "gemini-embedding-001" || bodies[1][0]["title"] != "Heat" {
+		t.Errorf("embedded upsert = %v", bodies[1][0])
 	}
 }

@@ -16,6 +16,11 @@ import (
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/llm"
 	"github.com/harshilc/cinematch-backend/search"
+	"github.com/harshilc/cinematch-backend/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -143,6 +148,7 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 		// next call resends the whole conversation, so it costs at least as
 		// many input tokens as the last one.
 		if out.Usage.InputTokens+out.Usage.OutputTokens+lastInput > MaxRunTokens {
+			trace.SpanFromContext(ctx).AddEvent("cinematch.run_token_cap")
 			break
 		}
 		completion, err := a.model.Complete(ctx, messages, toolDefinitions)
@@ -177,6 +183,7 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 			if grounded.size() > 0 {
 				if !nudged {
 					nudged = true
+					recordNudge(ctx, "finish")
 					messages = append(messages, completion.Message, llm.Message{Role: llm.RoleUser, Content: finishNudge})
 					continue
 				}
@@ -190,6 +197,7 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 			if !isQuestionOrDecline(text) {
 				if !searchNudged {
 					searchNudged = true
+					recordNudge(ctx, "search")
 					messages = append(messages, completion.Message, llm.Message{Role: llm.RoleUser, Content: searchNudge})
 					continue
 				}
@@ -207,7 +215,13 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 		messages = append(messages, completion.Message)
 		for i, tc := range calls {
 			if tc.Function.Name == toolPresentPicks {
+				_, span := startToolSpan(ctx, toolPresentPicks, tc.ID)
 				message, picks, ungrounded, problem := grounded.resolvePicks(tc.Function.Arguments)
+				span.SetAttributes(attribute.Int("cinematch.picks.count", len(picks)), attribute.Int("cinematch.picks.ungrounded", ungrounded))
+				if len(picks) == 0 {
+					failSpan(span, "ungrounded")
+				}
+				span.End()
 				out.UngroundedDropped += ungrounded
 				if len(picks) > 0 {
 					if guardPicks(&message, picks) {
@@ -262,6 +276,31 @@ func toolMessage(callID, content string) llm.Message {
 	return llm.Message{Role: llm.RoleTool, ToolCallID: callID, Content: content}
 }
 
+// startToolSpan starts an execute_tool span. The call ID is provider output,
+// so it is cleaned and cut to a fixed length.
+func startToolSpan(ctx context.Context, name, callID string) (context.Context, trace.Span) {
+	return telemetry.Tracer().Start(ctx, telemetry.OperationExecuteTool+" "+name,
+		trace.WithSpanKind(trace.SpanKindInternal),
+		trace.WithAttributes(
+			telemetry.OperationName.String(telemetry.OperationExecuteTool),
+			telemetry.ToolName.String(name),
+			telemetry.ToolType.String("function"),
+			telemetry.ToolCallID.String(cleanText(callID, 64)),
+		))
+}
+
+// failSpan marks a span failed with a fixed error type, never a message.
+func failSpan(span trace.Span, errorType string) {
+	span.SetAttributes(semconv.ErrorTypeKey.String(errorType))
+	span.SetStatus(codes.Error, errorType)
+}
+
+// recordNudge notes on the run span that the model was sent a nudge, so runs
+// can be compared on how often each engine needed one.
+func recordNudge(ctx context.Context, kind string) {
+	trace.SpanFromContext(ctx).AddEvent("cinematch.nudge", trace.WithAttributes(attribute.String("cinematch.nudge.kind", kind)))
+}
+
 // execute runs one read-only tool call and records it.
 func (a *Agent) execute(ctx context.Context, userID string, tc llm.ToolCall, g *groundingSet, emit Emitter) (toolResult, StepRecord) {
 	name, arguments := tc.Function.Name, tc.Function.Arguments
@@ -285,6 +324,8 @@ func (a *Agent) execute(ctx context.Context, userID string, tc llm.ToolCall, g *
 	}
 	emit(Event{EventToolCall, ToolCallData{ID: tc.ID, Tool: name, Label: label, Args: shown}})
 
+	ctx, span := startToolSpan(ctx, name, tc.ID)
+	defer span.End()
 	toolCtx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	started := time.Now()
@@ -303,6 +344,13 @@ func (a *Agent) execute(ctx context.Context, userID string, tc llm.ToolCall, g *
 		result = errorResult("unknown tool; use one of the tools provided")
 	}
 	latency := int(time.Since(started).Milliseconds())
+	span.SetAttributes(attribute.Int("cinematch.tool.result_count", result.count))
+	if result.retrieval != "" {
+		span.SetAttributes(attribute.String("cinematch.tool.retrieval", result.retrieval))
+	}
+	if result.err != "" {
+		failSpan(span, "tool_error")
+	}
 
 	emit(Event{EventToolResult, ToolResultData{
 		ID: tc.ID, Tool: name, Count: result.count, LatencyMS: latency,

@@ -1,0 +1,96 @@
+# langgraph-engine
+
+A second orchestration loop for the CineMatch assistant, built on LangGraph. Running it and the Go loop on the same tools, prompts, model and eval cases isolates one variable, the orchestration. The Go API still owns everything else: the tools, the grounding check, the caps, the text rule, the output guard, auth, quotas, the audit log and the event stream.
+
+The engine runs beside the Go API, as a sidecar on the lab Cloud Run service or as a second process locally. Go is started with `ASSISTANT_ENGINE=langgraph`.
+
+```
+browser -> Worker -> Go /assistant   auth, quota, audit, SSE, text rule
+                       |  POST /run (loopback)
+                       v
+                     LangGraph engine   model calls, nudges, caps
+                       |  MCP tools/call, bearer run token (loopback)
+                       v
+                     Go tool server     the same runState as the Go loop
+```
+
+This document is the contract between the two. The Go side is `backend/assistant/remote.go` and `backend/assistant/toolserver.go`.
+
+## POST /run
+
+Go sends one request per assistant run and waits for one JSON reply.
+
+```json
+{
+  "messages": [
+    {"role": "system", "content": "<dated instructions, PromptVersion>"},
+    {"role": "user", "content": "a korean revenge thriller"}
+  ],
+  "nudges": {
+    "finish": "Call present_picks now with the refs of the titles you chose. ...",
+    "search": "Use search_catalog or find_similar to find titles in the catalog before recommending. ..."
+  },
+  "limits": {
+    "max_model_calls": 5,
+    "max_tool_calls_per_turn": 4,
+    "max_tool_calls_per_run": 8,
+    "max_run_tokens": 24000,
+    "max_ungrounded_reply": 280
+  },
+  "model": {"temperature": 0.3, "max_tokens": 800},
+  "tools": {"url": "http://127.0.0.1:8091/", "token": "<43-character run token>"},
+  "deadline_ms": 60000
+}
+```
+
+- `messages` are exactly what the Go loop sends: the system prompt for today's date, then at most 8 recent turns. The engine sends them to the model unchanged.
+- `nudges` are the texts the Go loop uses. The engine sends each at most once per run, as a user message:
+  - `finish` when the model answers in text after a tool returned titles;
+  - `search` when it answers in text before any tool ran and the text is not a short question or decline. A short question or decline is at most `max_ungrounded_reply` characters and either contains `?` or says it can only help with something to watch.
+- `limits` are enforced by the engine where only the engine can see them:
+  - model calls per run;
+  - tool calls per model turn, which get an error result past the cap;
+  - the token budget: stop before a call when the tokens used so far plus the last call's input tokens exceed `max_run_tokens`.
+
+  The run cap of 8 tool calls is also enforced by Go, inside the tool server.
+- `model` holds the sampling settings. The model name, base URL and key come from the engine's own environment (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`), the same values the Go API uses. The key never travels in this request.
+- `deadline_ms` is the engine's whole budget, counted from receipt. Go waits 2 seconds longer, then gives up and serves search results.
+
+### Reply
+
+```json
+{"kind": "picks", "text": "", "usage": {"input_tokens": 900, "output_tokens": 60}, "model_calls": 2, "model_ms": 1500, "error_code": ""}
+```
+
+| `kind` | When | What Go does |
+|---|---|---|
+| `picks` | `present_picks` was accepted (the tool result said `presented`) | Returns the picks the tool server recorded. |
+| `text` | The model finished with text, after any nudges | Applies the text rule. After tools, it shows the grounded titles the text names. Before tools, a short question or decline goes out and anything else gets search results. The output guard runs on all of it. |
+| `gave_up` | A model-call, token or deadline cap ended the run | Shows grounded titles, or search results. |
+| `error` | A model call failed. `error_code` is `rate_limited` for HTTP 429, else any short code | Shows grounded titles, or search results, with a busy or offline notice. |
+
+- `usage` is the sum over all model calls. Go charges it to the shared daily token budget.
+- `model_calls` and `model_ms` go to the done event's `timing`.
+- A non-200 status, a body over 64 KB, invalid JSON or an unknown `kind` counts as an engine failure. The run is then charged its whole `max_run_tokens` share, because nothing says what the engine spent.
+
+Picks accepted by the tool server always win, whatever `kind` says.
+
+## Tools over MCP
+
+- `tools.url` serves MCP over streamable HTTP in stateless mode. Send `Authorization: Bearer <tools.token>` on every request.
+- The token is valid for this run only, and stops working when Go finishes the run. An unknown or expired token is refused with HTTP 401, and the engine should abort.
+- `tools/list` returns the same five tools and raw JSON schemas the Go loop offers the model:
+  - `search_catalog`, `find_similar`, `get_taste_profile` and `get_recommendations`;
+  - `present_picks`, which ends the run.
+
+  Pass the schemas to the model as they are. Go parses arguments leniently, accepting quoted numbers and comma-separated genres, so do not validate or coerce them on the engine side.
+- Each result is one text block holding the JSON the Go loop would put in its tool message. `isError` is true when the tool failed or refused the call. Send the text to the model either way, as the tool message for that call.
+- `present_picks` returns `{"status":"presented"}` when at least one pick was grounded; end the run with `kind: "picks"`. Otherwise it returns an error object explaining why, and the model may try again.
+- Call tools one at a time, in the order the model asked for them. Go records them in arrival order and assigns the IDs shown in the trace.
+
+## What the engine must not do
+
+- Retry a model call. The Go loop does not, and a retry would spend the shared budget twice.
+- Call the tools after replying, or use the token after the deadline.
+- Store or log message content. Prompts are never stored anywhere in CineMatch.
+- Listen on anything but loopback. Go refuses to start unless both addresses are loopback (`ASSISTANT_ENGINE_URL`, `ASSISTANT_TOOLS_ADDR`).

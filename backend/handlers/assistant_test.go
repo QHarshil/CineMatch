@@ -346,6 +346,27 @@ func TestRunAssistantStillCountsTheRunWhenTheFinalWriteFails(t *testing.T) {
 	}
 }
 
+// The done event splits latency so the engines can be compared on where their
+// time goes; tool time comes from the steps.
+func TestRunAssistantReportsEngineAndTiming(t *testing.T) {
+	runner := &stubRunner{model: "langgraph/m", outcome: assistant.Outcome{
+		Status: assistant.StatusPicks,
+		Engine: assistant.EngineLangGraph,
+		Steps:  []assistant.StepRecord{{Tool: "search_catalog", LatencyMS: 40}, {Tool: "find_similar", LatencyMS: 25}},
+		Timing: assistant.Timing{ModelCalls: 2, ModelMS: 1_000_000},
+	}}
+	rec := postAssistant(t, runner, &stubAssistantStore{}, `{"messages":[{"role":"user","content":"hi"}]}`, true)
+
+	done := doneEvent(t, rec.Body.String())
+	if done.Engine != assistant.EngineLangGraph || done.Timing.ToolMS != 65 || done.Timing.ModelCalls != 2 || done.Timing.ModelMS != 1_000_000 {
+		t.Fatalf("done = %+v", done)
+	}
+	// Model time reported above the run's latency must not make overhead negative.
+	if done.Timing.OverheadMS != 0 {
+		t.Fatalf("overhead = %d, want 0", done.Timing.OverheadMS)
+	}
+}
+
 func TestUsageReportsTheTighterOfAccountAndNetworkLimits(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/assistant/usage", nil)
 	req = req.WithContext(middleware.WithUserID(req.Context(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))

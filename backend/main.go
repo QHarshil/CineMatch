@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -117,6 +119,14 @@ func main() {
 			feed, err := recommendations.Recommend(ctx, userID)
 			return feed.Movies, feed.Source, err
 		}))
+	var assistantRunner handlers.AssistantRunner = agent
+	var toolsServer *http.Server
+	if engine := os.Getenv("ASSISTANT_ENGINE"); engine == assistant.EngineLangGraph {
+		assistantRunner, toolsServer = remoteAssistant(agent)
+	} else if engine != "" && engine != assistant.EngineGo {
+		slog.Error("ASSISTANT_ENGINE must be go or langgraph", "value", engine)
+		os.Exit(1)
+	}
 	assistantLimits := handlers.AssistantLimits{
 		UserDailyRuns:     envInt("ASSISTANT_USER_DAILY_RUNS", 25),
 		GuestDailyRuns:    envInt("ASSISTANT_GUEST_DAILY_RUNS", 8),
@@ -170,8 +180,8 @@ func main() {
 		r.With(custommw.WriteRateLimiter()).Post("/interactions", handlers.ToggleInteraction(supabase))
 		r.Get("/interactions", handlers.GetMovieInteractionState(supabase))
 		r.With(custommw.WriteRateLimiter()).Put("/ratings", handlers.RecordRating(supabase))
-		r.With(custommw.AssistantRateLimiter()).Post("/assistant", handlers.RunAssistant(agent, supabase, assistantLimits))
-		r.Get("/assistant/usage", handlers.GetAssistantUsage(agent, supabase, assistantLimits))
+		r.With(custommw.AssistantRateLimiter()).Post("/assistant", handlers.RunAssistant(assistantRunner, supabase, assistantLimits))
+		r.Get("/assistant/usage", handlers.GetAssistantUsage(assistantRunner, supabase, assistantLimits))
 	})
 
 	// Cloud Run injects PORT; locally APP_PORT or 8080.
@@ -208,6 +218,11 @@ func main() {
 		slog.Error("graceful shutdown failed", "error", err)
 		os.Exit(1)
 	}
+	if toolsServer != nil {
+		if err := toolsServer.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("assistant tool server shutdown failed", "error", err)
+		}
+	}
 	if err := shutdownTelemetry(shutdownCtx); err != nil {
 		slog.Warn("telemetry shutdown failed", "error", err)
 	}
@@ -243,6 +258,67 @@ func envString(name, def string) string {
 
 // envInt reads a positive integer setting, falling back to def when unset or
 // invalid.
+// engineDeadline bounds a LangGraph run. It sits below the handler's 75 s run
+// timeout so Go can still serve search results when the engine is slow.
+const engineDeadline = 60 * time.Second
+
+// remoteAssistant serves the assistant through the LangGraph engine, which
+// runs beside the API (a sidecar on the lab service, a second process
+// locally). The engine calls the tools back on an MCP listener. Both
+// addresses must be loopback: the engine request carries the run's tool
+// token, and the tools must never be reachable from outside the container.
+func remoteAssistant(agent *assistant.Agent) (*assistant.RemoteRunner, *http.Server) {
+	toolsAddr := envString("ASSISTANT_TOOLS_ADDR", "127.0.0.1:8091")
+	engineURL := envString("ASSISTANT_ENGINE_URL", "http://127.0.0.1:8090/run")
+	if !isLoopbackHostPort(toolsAddr) {
+		slog.Error("ASSISTANT_TOOLS_ADDR must be a loopback host:port", "value", toolsAddr)
+		os.Exit(1)
+	}
+	if u, err := url.Parse(engineURL); err != nil || !isLoopbackHostPort(u.Host) {
+		slog.Error("ASSISTANT_ENGINE_URL must point at a loopback address", "value", engineURL)
+		os.Exit(1)
+	}
+
+	tools := assistant.NewToolServer()
+	toolsServer := &http.Server{
+		Addr:              toolsAddr,
+		Handler:           tools.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      engineDeadline,
+	}
+	go func() {
+		slog.Info("assistant tool server ready", "addr", toolsAddr)
+		if err := toolsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("assistant tool server error", "error", err)
+			os.Exit(1)
+		}
+	}()
+	runner := assistant.NewRemoteRunner(agent, tools, assistant.RemoteConfig{
+		EngineURL:   engineURL,
+		ToolsURL:    "http://" + toolsAddr + "/",
+		Engine:      assistant.EngineLangGraph,
+		Model:       os.Getenv("LLM_MODEL"),
+		Temperature: 0.3,
+		MaxTokens:   800,
+		Deadline:    engineDeadline,
+	})
+	slog.Info("assistant engine", "engine", assistant.EngineLangGraph, "url", engineURL)
+	return runner, toolsServer
+}
+
+// isLoopbackHostPort reports whether hostPort names a loopback IP or localhost.
+func isLoopbackHostPort(hostPort string) bool {
+	host, _, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func envInt(name string, def int) int {
 	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n > 0 {
 		return n

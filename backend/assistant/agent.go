@@ -150,7 +150,9 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 			trace.SpanFromContext(ctx).AddEvent("cinematch.run_token_cap")
 			break
 		}
+		started := time.Now()
 		completion, err := a.model.Complete(ctx, messages, toolDefinitions)
+		run.recordModelCall(time.Since(started))
 		if err != nil {
 			if ctx.Err() != nil {
 				// A cancelled request has no one to tell; a deadline does.
@@ -182,23 +184,17 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 					messages = append(messages, completion.Message, llm.Message{Role: llm.RoleUser, Content: finishNudge})
 					continue
 				}
-				return run.finishGrounded(ctx, noticeSteps, text)
-			}
-			if text == "" {
-				return run.fallback(ctx, noticeOffline)
+				return run.finishText(ctx, text)
 			}
 			// With no tool results, only a short question or decline may go out
-			// as text; anything else likely names titles from the model's memory.
-			if !isQuestionOrDecline(text) {
-				if !searchNudged {
-					searchNudged = true
-					recordNudge(ctx, "search")
-					messages = append(messages, completion.Message, llm.Message{Role: llm.RoleUser, Content: searchNudge})
-					continue
-				}
-				return run.fallback(ctx, noticeSteps)
+			// as text; ask once to search first.
+			if text != "" && !isQuestionOrDecline(text) && !searchNudged {
+				searchNudged = true
+				recordNudge(ctx, "search")
+				messages = append(messages, completion.Message, llm.Message{Role: llm.RoleUser, Content: searchNudge})
+				continue
 			}
-			return run.answer(text)
+			return run.finishText(ctx, text)
 		}
 
 		messages = append(messages, completion.Message)

@@ -38,3 +38,24 @@ func TestNewQueryEmbedder(t *testing.T) {
 		})
 	}
 }
+
+func TestIsLoopbackHostPort(t *testing.T) {
+	tests := []struct {
+		hostPort string
+		want     bool
+	}{
+		{"127.0.0.1:8091", true},
+		{"[::1]:8091", true},
+		{"localhost:8090", true},
+		{"0.0.0.0:8091", false},
+		{":8091", false},
+		{"10.0.0.5:8091", false},
+		{"cinematch.harshilc.com:443", false},
+		{"127.0.0.1", false},
+	}
+	for _, tc := range tests {
+		if got := isLoopbackHostPort(tc.hostPort); got != tc.want {
+			t.Errorf("isLoopbackHostPort(%q) = %v, want %v", tc.hostPort, got, tc.want)
+		}
+	}
+}

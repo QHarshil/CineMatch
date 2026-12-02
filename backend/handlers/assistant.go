@@ -123,6 +123,32 @@ type DoneData struct {
 	RemainingToday int       `json:"remaining_today"`
 	// TraceID links the run to its trace when tracing is on.
 	TraceID string `json:"trace_id,omitempty"`
+	// Engine is the loop that drove the model, "go" or "langgraph".
+	Engine string     `json:"engine,omitempty"`
+	Timing DoneTiming `json:"timing"`
+}
+
+// DoneTiming splits a run's latency between the model, the tools and
+// everything else (Go's own work and, for a remote engine, its overhead), so
+// the engines can be compared on where their time goes.
+type DoneTiming struct {
+	ModelMS    int `json:"model_ms"`
+	ToolMS     int `json:"tool_ms"`
+	OverheadMS int `json:"overhead_ms"`
+	ModelCalls int `json:"model_calls"`
+}
+
+func timingOf(out assistant.Outcome, latencyMS int) DoneTiming {
+	toolMS := 0
+	for _, step := range out.Steps {
+		toolMS += step.LatencyMS
+	}
+	return DoneTiming{
+		ModelMS:    out.Timing.ModelMS,
+		ToolMS:     toolMS,
+		OverheadMS: max(latencyMS-out.Timing.ModelMS-toolMS, 0),
+		ModelCalls: out.Timing.ModelCalls,
+	}
 }
 
 // RunAssistant handles POST /assistant and streams the run as server-sent
@@ -246,11 +272,14 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			LatencyMS:      latency,
 			RemainingToday: remainingRuns(dailyRuns, usage, limits) - 1,
 			TraceID:        traceID,
+			Engine:         outcome.Engine,
+			Timing:         timingOf(outcome, latency),
 		}})
 		slog.Info("assistant run",
 			"run_id", runID,
 			"status", outcome.Status,
 			"model", outcome.Model,
+			"engine", outcome.Engine,
 			"prompt_version", assistant.PromptVersion,
 			"tool_calls", len(outcome.Steps),
 			"picks", len(outcome.Picks),

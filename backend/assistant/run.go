@@ -52,7 +52,7 @@ func (a *Agent) newRun(req Request, emit Emitter) *runState {
 		userID:   req.UserID,
 		query:    query,
 		grounded: newGroundingSet(),
-		out:      Outcome{Model: a.ModelName()},
+		out:      Outcome{Model: a.ModelName(), Engine: EngineGo},
 		sink:     emit,
 	}
 }
@@ -98,6 +98,21 @@ func (s *runState) tokensUsed() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.out.Usage.InputTokens + s.out.Usage.OutputTokens
+}
+
+// recordModelCall adds one model call and its duration to the run's timing.
+func (s *runState) recordModelCall(took time.Duration) {
+	s.mu.Lock()
+	s.out.Timing.ModelCalls++
+	s.out.Timing.ModelMS += int(took.Milliseconds())
+	s.mu.Unlock()
+}
+
+// setTiming records the timing a remote engine reported.
+func (s *runState) setTiming(t Timing) {
+	s.mu.Lock()
+	s.out.Timing = t
+	s.mu.Unlock()
 }
 
 func (s *runState) hasGrounded() bool {
@@ -232,6 +247,23 @@ func (s *runState) answer(text string) Outcome {
 	s.emit(Event{EventMessage, MessageData{Text: text}})
 	s.out.Status, s.out.Message = StatusAnswered, text
 	return s.out
+}
+
+// finishText applies the text rule to a model's final text reply, whichever
+// engine produced it. After tools ran, text would skip the grounding check, so
+// the grounded titles it names are shown instead. Before any tool ran, only a
+// short question or decline goes out; anything else likely names titles from
+// the model's memory, so search results are shown.
+func (s *runState) finishText(ctx context.Context, text string) Outcome {
+	switch {
+	case s.hasGrounded():
+		return s.finishGrounded(ctx, noticeSteps, text)
+	case text == "":
+		return s.fallback(ctx, noticeOffline)
+	case !isQuestionOrDecline(text):
+		return s.fallback(ctx, noticeSteps)
+	}
+	return s.answer(text)
 }
 
 // fail ends the run with nothing to show.

@@ -111,4 +111,14 @@ type Outcome struct {
 	OutputBlocked bool
 	Usage         llm.Usage
 	Model         string
+	// Engine is the loop that drove the model: EngineGo or a remote engine.
+	Engine string
+	Timing Timing
+}
+
+// Timing is where a run's model time went. Tool time is the sum of the
+// steps' latencies, so it is not repeated here.
+type Timing struct {
+	ModelCalls int
+	ModelMS    int
 }

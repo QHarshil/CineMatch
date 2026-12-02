@@ -201,7 +201,7 @@ describe("rate limits", () => {
       (i) => (i % 2 ? ["/ratings", { method: "PUT", body: "{}" }] : ["/interactions", { method: "POST", body: "{}" }]),
     ],
     ["search", 30, (i) => [i % 2 ? "/discover?q=heat" : "/search?q=heat", {}]],
-    ["default", 120, () => ["/health", {}]],
+    ["default", 60, () => ["/health", {}]],
   ];
 
   it.each(tiers)(

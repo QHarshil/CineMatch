@@ -54,9 +54,9 @@ One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-ap
 | recommend | 10 | `/recommend` |
 | write | 20 | POST `/interactions`, PUT `/ratings` |
 | search | 30 | `/search`, `/discover` |
-| default | 120 | everything else |
+| default | 60 | everything else |
 
-Counts are kept per Cloudflare location and are eventually consistent, so a client spread across locations can exceed a limit briefly. The Go limits still apply behind the Worker; its global `RATE_LIMIT_RPM` is 60, so for default-tier routes Go answers 429 before the edge does. Preflights are answered before the rate limit and never reach Cloud Run.
+Counts are kept per Cloudflare location and are eventually consistent, so a client spread across locations can exceed a limit briefly. Each tier matches the Go limiter for the same routes, and the default tier matches Go's global `RATE_LIMIT_RPM` of 60, so a request Go would refuse is refused at the edge before Cloud Run bills for it. Preflights are answered before the rate limit and never reach Cloud Run.
 
 ## Caching
 

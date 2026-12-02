@@ -40,4 +40,4 @@ simple = { limit = 30, period = 60 }
 [[ratelimits]]
 name = "RATE_LIMIT_DEFAULT"
 namespace_id = "7105"
-simple = { limit = 120, period = 60 }
+simple = { limit = 60, period = 60 }

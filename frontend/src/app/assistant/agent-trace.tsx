@@ -115,7 +115,7 @@ export function AgentTrace({ exchange }: { exchange?: Exchange }) {
       )}
 
       <p className="mt-6 font-serif text-xs leading-relaxed text-muted-foreground">
-        Tools are read-only. Your profile changes only when you like or dislike a pick.
+        Catalog tools are read-only. Your taste profile changes only when you like or dislike a pick.
       </p>
     </div>
   );

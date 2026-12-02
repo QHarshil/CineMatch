@@ -19,6 +19,17 @@ export class RateLimitError extends Error {
   }
 }
 
+/** Thrown for any other failed response, with the status so callers can tell a 404 from a 409. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -35,7 +46,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`API ${res.status}: ${body}`);
+    throw new ApiError(res.status, `API ${res.status}: ${body}`);
   }
 
   const text = await res.text();
@@ -121,4 +132,25 @@ export interface AssistantUsage {
 
 export function fetchAssistantUsage(token: string): Promise<AssistantUsage> {
   return apiFetch<AssistantUsage>("/assistant/usage", { headers: authHeaders(token) });
+}
+
+/** One preference by ID, or every preference in a scope ("session" can name one chat). */
+export type ForgetTarget = { id: string } | { scope: "saved" | "session" | "all"; conversation_id?: string };
+
+/** Deletes preferences. A 404 means the preference was already gone. */
+export function forgetPreferences(token: string, target: ForgetTarget): Promise<{ deleted: number }> {
+  return apiFetch("/assistant/preferences/forget", {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(target),
+  });
+}
+
+/** Saves a preference noted for this chat so later chats use it. 409 means 30 are already saved. */
+export function keepPreference(token: string, id: string): Promise<{ id: string; status: string }> {
+  return apiFetch("/assistant/preferences/keep", {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ id }),
+  });
 }

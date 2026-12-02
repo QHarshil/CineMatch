@@ -52,7 +52,7 @@ token, OpenAI key, and OMDb key all stay in the Go backend.
 | Route | Rendering | Description |
 |-------|-----------|-------------|
 | `/` | ISR (1 h) + client | Landing: Vanta hero with a prompt that hands off to the assistant, a live `/discover` terminal, a scroll story of one agent run, measured eval results, and catalog rows |
-| `/assistant` | static + client | The grounded assistant: streamed tool steps, pick cards with a confidence meter and like/dislike, and a sticky agent trace with the audit run ID. Guest sign-in for visitors, behind Turnstile when a site key is set |
+| `/assistant` | static + client | The grounded assistant: streamed tool steps, pick cards with a confidence meter and like/dislike, answer chips when it asks a question, a "What I know" panel of learned preferences, and a sticky agent trace with the audit run ID. Guest sign-in for visitors, behind Turnstile when a site key is set |
 | `/browse` | ISR (1 h) + client | Genre chips, sort dropdown (popular/top-rated/newest/A-Z), 30-per-page pagination. The first page is prerendered |
 | `/browse?q=term` | client | Natural-language results from `/discover` (hybrid retrieval), labeled with how they matched |
 | `/movie/[id]` | SSG + ISR (1 d) | Detail: TMDB backdrop, poster, ratings, genres, overview, interaction buttons, similar titles. Every title is prerendered and an unknown ID gets the static 404, so titles added by the catalog refresh appear after the next deploy |
@@ -104,7 +104,20 @@ which animates only their offset, so the text counts toward LCP at first paint.
 `/assistant` event stream. It validates each event's shape and ignores unknown
 ones. The eval runner in `eval/ai` imports the same file.
 `src/lib/assistant-session.ts` folds events into UI state as a pure reducer,
-and `src/hooks/use-assistant.ts` owns the stream, cancellation, and quota.
+and `src/hooks/use-assistant.ts` owns the stream, cancellation, and quota. It
+also creates a random `conversation_id` per chat, replaced on New chat, which
+scopes the preferences the assistant keeps for that chat. A `clarify` event
+renders its options as answer chips; a chip sends its label as the next
+message.
+
+The "What I know" panel (`src/app/assistant/known-preferences.tsx`) lists the
+preferences the assistant learned, in two groups: this chat and saved.
+`src/hooks/use-known-preferences.ts` reads `preference_facets` from Supabase
+under RLS, applies `preference` events on top while a run streams, and sends
+deletes and keeps to `POST /assistant/preferences/forget` and `/keep`. Labels
+for rows read from Supabase come from `src/lib/preferences.ts`, which must
+match `facetLabel` in `backend/assistant/preferences.go`. If the read fails,
+for example before migration 0017 is applied, the panel stays hidden.
 
 ## Client-side protections
 

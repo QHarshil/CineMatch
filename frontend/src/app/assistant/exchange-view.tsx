@@ -40,9 +40,21 @@ interface ExchangeViewProps {
   onRetry?: (prompt: string) => void;
   selected?: boolean;
   onSelect?: () => void;
+  /** Sends an answer option's label as the next message. */
+  onAnswer?: (label: string) => void;
+  /** False once a later exchange exists or while a run streams. */
+  canAnswer?: boolean;
 }
 
-export function ExchangeView({ exchange, token, onRetry, selected, onSelect }: ExchangeViewProps) {
+export function ExchangeView({
+  exchange,
+  token,
+  onRetry,
+  selected,
+  onSelect,
+  onAnswer,
+  canAnswer = false,
+}: ExchangeViewProps) {
   const streaming = exchange.status === "streaming";
   const thinking = streaming && exchange.steps.length === 0 && !exchange.message;
   const resetTime = formatReset(exchange.error?.resetsAt);
@@ -85,6 +97,23 @@ export function ExchangeView({ exchange, token, onRetry, selected, onSelect }: E
             </p>
           )}
         </div>
+
+        {exchange.clarify && exchange.clarify.options.length > 0 && (
+          <ul aria-label="Answers" className="mt-4 flex flex-wrap gap-2">
+            {exchange.clarify.options.map((option) => (
+              <li key={option.value}>
+                <button
+                  type="button"
+                  onClick={() => onAnswer?.(option.label)}
+                  disabled={!canAnswer || !onAnswer}
+                  className="eyebrow border border-border px-3 py-1.5 text-foreground transition-colors hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:text-muted-foreground disabled:hover:border-border"
+                >
+                  {option.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {exchange.picks.length > 0 && (
           <div className="mt-6 grid gap-px border border-border bg-border sm:grid-cols-2">

@@ -7,10 +7,12 @@ import { ArrowUpRight, RotateCcw } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { CaptchaChallenge, CaptchaError, type CaptchaHandle } from "@/components/captcha-challenge";
 import { useAssistant } from "@/hooks/use-assistant";
+import { useKnownPreferences } from "@/hooks/use-known-preferences";
 import { formatReset, MAX_TURN_CHARS } from "@/lib/assistant-session";
 import { AgentTrace } from "./agent-trace";
 import { Composer } from "./composer";
 import { ExchangeView } from "./exchange-view";
+import { KnownPreferences } from "./known-preferences";
 
 const SUGGESTIONS = [
   {
@@ -110,7 +112,9 @@ function SignedOut() {
 export function AssistantView() {
   const { session, loading } = useAuth();
   const token = session?.access_token;
-  const { exchanges, usage, busy, send, stop, reset } = useAssistant(token);
+  const { exchanges, usage, busy, send, stop, reset, conversationId } = useAssistant(token);
+  const preferenceEvents = useMemo(() => exchanges.flatMap((ex) => ex.preferences), [exchanges]);
+  const known = useKnownPreferences({ userId: session?.user.id, token, conversationId, events: preferenceEvents });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const searchParams = useSearchParams();
@@ -189,7 +193,7 @@ export function AssistantView() {
                   <Suggestions onPick={(prompt) => void send(prompt)} />
                 </div>
               ) : (
-                exchanges.map((ex) => (
+                exchanges.map((ex, i) => (
                   <ExchangeView
                     key={ex.id}
                     exchange={ex}
@@ -197,11 +201,15 @@ export function AssistantView() {
                     onRetry={(prompt) => void send(prompt)}
                     selected={traced?.id === ex.id}
                     onSelect={() => setSelectedId(ex.id)}
+                    onAnswer={(label) => void send(label)}
+                    canAnswer={i === exchanges.length - 1 && !busy && !outOfRuns}
                   />
                 ))
               )}
               <div ref={endRef} />
             </div>
+
+            <KnownPreferences known={known} variant="details" />
 
             {traced && (
               <details className="border-t border-border lg:hidden">
@@ -222,8 +230,9 @@ export function AssistantView() {
         )}
       </div>
 
-      <aside className="hidden lg:block" aria-label="Agent trace">
+      <aside className="hidden lg:block" aria-label="Preferences and agent trace">
         <div className="sticky top-16 max-h-[calc(100dvh-4rem)] overflow-y-auto" data-lenis-prevent>
+          <KnownPreferences known={known} variant="aside" />
           <div className="border-b border-border px-5 py-4">
             <p className="eyebrow text-primary">Agent trace</p>
             <p className="mt-1 font-serif text-sm text-muted-foreground">What the agent did, step by step.</p>

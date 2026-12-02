@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { arrival } from "@/test/fixtures";
-import { newExchange, type Exchange } from "@/lib/assistant-session";
+import { applyEvent, newExchange, type Exchange } from "@/lib/assistant-session";
 import { ExchangeView } from "./exchange-view";
 
 vi.mock("@/components/toast", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
@@ -70,5 +70,42 @@ describe("ExchangeView", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(/took too long/);
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+
+  const asked: Exchange = applyEvent(
+    applyEvent(newExchange("e4", "something tense"), {
+      type: "clarify",
+      data: {
+        facet: "media_type",
+        question: "Films or series?",
+        options: [
+          { value: "movie", label: "Films" },
+          { value: "tv", label: "Series" },
+        ],
+      },
+    }),
+    { type: "message", data: { text: "Films or series?" } },
+  );
+
+  it("shows the question once, with answers that send their label", () => {
+    const onAnswer = vi.fn();
+    render(<ExchangeView exchange={{ ...asked, status: "answered" }} onAnswer={onAnswer} canAnswer />);
+
+    expect(screen.getAllByText("Films or series?")).toHaveLength(1);
+    const answers = within(screen.getByRole("list", { name: "Answers" })).getAllByRole("button");
+    expect(answers.map((b) => b.textContent)).toEqual(["Films", "Series"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Series" }));
+    expect(onAnswer).toHaveBeenCalledWith("Series");
+  });
+
+  it("disables the answers once the question is not the latest turn or a run streams", () => {
+    const onAnswer = vi.fn();
+    render(<ExchangeView exchange={{ ...asked, status: "answered" }} onAnswer={onAnswer} canAnswer={false} />);
+
+    const series = screen.getByRole("button", { name: "Series" });
+    expect(series).toBeDisabled();
+    fireEvent.click(series);
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 });

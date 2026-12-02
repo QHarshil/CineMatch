@@ -182,6 +182,8 @@ func main() {
 		r.With(custommw.WriteRateLimiter()).Put("/ratings", handlers.RecordRating(supabase))
 		r.With(custommw.AssistantRateLimiter()).Post("/assistant", handlers.RunAssistant(assistantRunner, supabase, assistantLimits))
 		r.Get("/assistant/usage", handlers.GetAssistantUsage(assistantRunner, supabase, assistantLimits))
+		r.With(custommw.WriteRateLimiter()).Post("/assistant/preferences/forget", handlers.ForgetPreferences(supabase))
+		r.With(custommw.WriteRateLimiter()).Post("/assistant/preferences/keep", handlers.KeepPreference(supabase))
 	})
 
 	// Cloud Run injects PORT; locally APP_PORT or 8080.

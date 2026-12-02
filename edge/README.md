@@ -42,6 +42,8 @@ Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes r
 | `/ratings` | PUT | write | no |
 | `/assistant` | POST | assistant | no |
 | `/assistant/usage` | GET | default | no |
+| `/assistant/preferences/forget` | POST | write | no |
+| `/assistant/preferences/keep` | POST | write | no |
 
 `{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key. `/lab/*` returns 404 until the lab service is deployed IAM-only.
 
@@ -53,7 +55,7 @@ One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-ap
 |---|---|---|
 | assistant | 6 | POST `/assistant` |
 | recommend | 10 | `/recommend` |
-| write | 20 | POST `/interactions`, PUT `/ratings` |
+| write | 20 | POST `/interactions`, PUT `/ratings`, POST `/assistant/preferences/forget` and `/keep` |
 | search | 30 | `/search`, `/discover` |
 | default | 60 | everything else |
 

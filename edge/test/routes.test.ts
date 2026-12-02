@@ -16,6 +16,8 @@ describe("resolveRoute", () => {
     "/ratings",
     "/assistant",
     "/assistant/usage",
+    "/assistant/preferences/forget",
+    "/assistant/preferences/keep",
   ])("allows %s", (path) => {
     expect(resolveRoute(path)).toMatchObject({ path });
   });
@@ -31,6 +33,8 @@ describe("resolveRoute", () => {
     `/movies/${MOVIE_ID}/cast`,
     "/movies/not-a-uuid/ratings",
     "/assistant/usage/extra",
+    "/assistant/preferences",
+    "/assistant/preferences/forget/extra",
     "/lab",
     "/lab/",
     "/lab/assistant",
@@ -54,7 +58,16 @@ describe("resolveRoute", () => {
 
   it("marks only the public reads as cacheable", () => {
     const cacheable = ["/movies", `/movies/${MOVIE_ID}`, `/movies/${MOVIE_ID}/ratings`, "/search", "/discover"];
-    const uncached = ["/health", "/recommend", "/interactions", "/ratings", "/assistant", "/assistant/usage"];
+    const uncached = [
+      "/health",
+      "/recommend",
+      "/interactions",
+      "/ratings",
+      "/assistant",
+      "/assistant/usage",
+      "/assistant/preferences/forget",
+      "/assistant/preferences/keep",
+    ];
     for (const path of cacheable) expect(resolveRoute(path)?.cache, path).toBeDefined();
     for (const path of uncached) expect(resolveRoute(path)?.cache, path).toBeUndefined();
   });
@@ -66,6 +79,8 @@ describe("rateTierFor", () => {
     ["GET", "/recommend", "recommend"],
     ["POST", "/interactions", "write"],
     ["PUT", "/ratings", "write"],
+    ["POST", "/assistant/preferences/forget", "write"],
+    ["POST", "/assistant/preferences/keep", "write"],
     ["GET", "/search", "search"],
     ["GET", "/discover", "search"],
     ["GET", "/interactions", "default"],
@@ -83,6 +98,8 @@ describe("rateTierFor", () => {
     ["POST", "/movies"],
     ["GET", "/assistant"],
     ["PUT", "/interactions"],
+    ["GET", "/assistant/preferences/forget"],
+    ["DELETE", "/assistant/preferences/forget"],
     ["HEAD", "/health"],
     ["constructor", "/health"],
   ])("refuses %s %s", (method, path) => {

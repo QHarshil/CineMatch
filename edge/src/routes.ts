@@ -40,6 +40,8 @@ const FIXED_ROUTES = new Map<string, RouteSpec>([
   ["/ratings", { methods: { PUT: "write" } }],
   ["/assistant", { methods: { POST: "assistant" } }],
   ["/assistant/usage", { methods: { GET: "default" } }],
+  ["/assistant/preferences/forget", { methods: { POST: "write" } }],
+  ["/assistant/preferences/keep", { methods: { POST: "write" } }],
 ]);
 
 // Covers /movies/{id} and /movies/{id}/ratings.

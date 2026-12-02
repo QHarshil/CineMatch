@@ -243,6 +243,16 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 
 `model_available` is false when no model is configured, the global run cap is reached, or a full run's tokens or timeout no longer fit under the daily caps; the assistant then answers from search.
 
+**POST /assistant/preferences/forget**
+
+Deletes the caller's preferences. Send `{ "id": "<facet uuid>" }` for one facet, or `{ "scope": "saved" | "session" | "all" }` to clear many; `session` takes an optional `conversation_id` to clear one chat. Returns `{ "deleted": n }`, or 404 when the caller has no facet with that ID. People read their facets from Supabase under RLS; this is the only way to remove them. It is a POST because the edge Worker forwards no DELETE.
+
+**POST /assistant/preferences/keep**
+
+`{ "id": "<facet uuid>" }` saves a facet the assistant noted for one chat, so later chats use it too. Keeping is the person's own choice, so the saved facet is stated even when the assistant had inferred it. Returns `{ "id", "status" }`, 404 when the ID is not one of the caller's active chat facets, or 409 at the cap of 30 saved facets.
+
+Both are limited to 20 requests per minute per user, like other writes.
+
 ## Architecture decisions
 
 **Why Chi.** Chi middleware is a plain `func(http.Handler) http.Handler`, and route groups (`r.Group`) apply auth to some routes without touching the public ones.

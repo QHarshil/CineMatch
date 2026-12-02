@@ -44,12 +44,14 @@ gcloud functions deploy cinematch-billing-killswitch \
   --source "$REPO_ROOT/deploy/billing-killswitch" \
   --entry-point stop_billing \
   --trigger-topic "$TOPIC" \
+  --trigger-service-account "$RUNTIME_SA" \
   --service-account "$RUNTIME_SA" \
   --set-env-vars "GCP_PROJECT_ID=$PROJECT_ID,COST_CEILING=$COST_CEILING" \
   --no-allow-unauthenticated
 
-# The trigger delivers events as RUNTIME_SA. Without invoker on the function,
-# every alert is rejected with 403 and billing is never detached.
+# The trigger is set to deliver events as RUNTIME_SA; left unset it may use the
+# default compute account. Without invoker on the function, every alert is
+# rejected with 403 and billing is never detached.
 gcloud run services add-iam-policy-binding cinematch-billing-killswitch \
   --region "$REGION" \
   --member "serviceAccount:$RUNTIME_SA" \

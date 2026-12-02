@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowUpRight, RotateCcw } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { CaptchaChallenge, CaptchaError, type CaptchaHandle } from "@/components/captcha-challenge";
 import { useAssistant } from "@/hooks/use-assistant";
 import { formatReset, MAX_TURN_CHARS } from "@/lib/assistant-session";
 import { AgentTrace } from "./agent-trace";
@@ -56,14 +57,19 @@ function SignedOut() {
   const { signInAsGuest } = useAuth();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const captcha = useRef<CaptchaHandle>(null);
 
   async function tryAsGuest() {
     setPending(true);
     setError(null);
     try {
-      await signInAsGuest();
-    } catch {
-      setError("Guest access is not available right now. Sign in with email instead.");
+      await signInAsGuest(await captcha.current?.getToken());
+    } catch (err) {
+      setError(
+        err instanceof CaptchaError
+          ? err.message
+          : "Guest access is not available right now. Sign in with email instead.",
+      );
       setPending(false);
     }
   }
@@ -94,6 +100,7 @@ function SignedOut() {
           Sign in with email
         </Link>
       </div>
+      <CaptchaChallenge ref={captcha} action="guest" className="mt-4 w-full max-w-sm" />
       {error && <p className="mt-4 font-mono text-xs text-destructive">{error}</p>}
       <p className="mt-6 font-mono text-[11px] text-muted-foreground">No password. Guests get a smaller daily limit.</p>
     </div>

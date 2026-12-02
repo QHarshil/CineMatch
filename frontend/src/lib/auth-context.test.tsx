@@ -59,19 +59,36 @@ describe("AuthProvider", () => {
     expect(createSupabaseBrowserClient).toHaveBeenCalledTimes(1);
   });
 
-  it("loads the client on demand to start a guest session", async () => {
+  it("loads the client on demand and passes the CAPTCHA token to both sign-in calls", async () => {
     auth.session = null;
-    function GuestButton() {
-      const { signInAsGuest } = useAuth();
-      return <button onClick={() => void signInAsGuest()}>Try it as a guest</button>;
+    function SignInButtons() {
+      const { signInAsGuest, signInWithMagicLink } = useAuth();
+      return (
+        <>
+          <button onClick={() => void signInAsGuest("guest-token")}>Try it as a guest</button>
+          <button onClick={() => void signInWithMagicLink("viewer@example.com", { captchaToken: "link-token" })}>
+            Send magic link
+          </button>
+        </>
+      );
     }
     render(
       <AuthProvider>
-        <GuestButton />
+        <SignInButtons />
       </AuthProvider>,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Try it as a guest" }));
-    await waitFor(() => expect(auth.signInAnonymously).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(auth.signInAnonymously).toHaveBeenCalledWith({ options: { captchaToken: "guest-token" } }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
+    await waitFor(() =>
+      expect(auth.signInWithOtp).toHaveBeenCalledWith({
+        email: "viewer@example.com",
+        options: { emailRedirectTo: "http://localhost:3000/auth/callback", captchaToken: "link-token" },
+      }),
+    );
   });
 });

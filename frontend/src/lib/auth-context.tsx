@@ -8,10 +8,13 @@ interface AuthState {
   session: Session | null;
   user: User | null;
   loading: boolean;
-  /** Sends a magic link; `next` is the relative path to land on after sign-in. */
-  signInWithMagicLink: (email: string, next?: string) => Promise<void>;
+  /**
+   * Sends a magic link; `next` is the relative path to land on after sign-in.
+   * `captchaToken` is the Turnstile token Supabase Auth verifies.
+   */
+  signInWithMagicLink: (email: string, options?: { next?: string; captchaToken?: string }) => Promise<void>;
   /** Starts a guest session so visitors can try the assistant without an email. */
-  signInAsGuest: () => Promise<void>;
+  signInAsGuest: (captchaToken?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -63,24 +66,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInWithMagicLink = useCallback(
-    async (email: string, next?: string) => {
+    async (email: string, { next, captchaToken }: { next?: string; captchaToken?: string } = {}) => {
       const supabase = await connect();
       const callback = new URL("/auth/callback", window.location.origin);
       if (next) callback.searchParams.set("next", next);
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { emailRedirectTo: callback.toString() },
+        options: { emailRedirectTo: callback.toString(), captchaToken },
       });
       if (error) throw error;
     },
     [connect],
   );
 
-  const signInAsGuest = useCallback(async () => {
-    const supabase = await connect();
-    const { error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-  }, [connect]);
+  const signInAsGuest = useCallback(
+    async (captchaToken?: string) => {
+      const supabase = await connect();
+      const { error } = await supabase.auth.signInAnonymously({ options: { captchaToken } });
+      if (error) throw error;
+    },
+    [connect],
+  );
 
   const signOut = useCallback(async () => {
     const supabase = await connect();

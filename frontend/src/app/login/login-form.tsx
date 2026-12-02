@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { CaptchaChallenge, type CaptchaHandle } from "@/components/captcha-challenge";
 import { Input } from "@/components/ui/input";
 import { MailCheck } from "lucide-react";
 
@@ -23,6 +24,7 @@ export function LoginForm() {
   const [submitting, setSubmitting] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const cooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const captcha = useRef<CaptchaHandle>(null);
 
   useEffect(() => {
     return () => {
@@ -48,7 +50,8 @@ export function LoginForm() {
     setError(null);
     setSubmitting(true);
     try {
-      await signInWithMagicLink(email, next);
+      const captchaToken = await captcha.current?.getToken();
+      await signInWithMagicLink(email, { next, captchaToken });
       setSent(true);
       startCooldown();
     } catch (err) {
@@ -113,6 +116,7 @@ export function LoginForm() {
           >
             {submitting ? "Sending..." : cooldownLeft > 0 ? `Wait ${cooldownLeft}s` : "Send magic link"}
           </button>
+          <CaptchaChallenge ref={captcha} action="magic_link" />
           {error && <p className="font-serif text-sm text-destructive">{error}</p>}
         </form>
 

@@ -1,10 +1,9 @@
 name: Refresh catalog
 
 # Monthly: seed new English and Korean releases (upserts, so no duplicates)
-# and backfill their details. Guest cleanup runs weekly in
-# weekly-maintenance.yml. Needs the repo
-# secrets TMDB_READ_ACCESS_TOKEN, OPENAI_API_KEY, SUPABASE_URL, and
-# SUPABASE_SECRET_KEY.
+# and backfill their details, then rebuild the site. Guest cleanup runs in
+# maintenance.yml. Needs the repo secrets TMDB_READ_ACCESS_TOKEN,
+# OPENAI_API_KEY, SUPABASE_URL, and SUPABASE_SECRET_KEY.
 
 on:
   schedule:
@@ -39,3 +38,16 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node backfill_details.ts
+      - name: Rebuild the site so new titles get pages
+        # /movie/[id] pages are built at deploy time, so a new title 404s until
+        # the next production build. VERCEL_DEPLOY_HOOK is optional; see
+        # DEPLOY.md for the manual rebuild without it.
+        env:
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$VERCEL_DEPLOY_HOOK" ]; then
+            echo "::warning::VERCEL_DEPLOY_HOOK is not set. New titles 404 until the next production deploy."
+            exit 0
+          fi
+          curl -sSf --max-time 30 -X POST "$VERCEL_DEPLOY_HOOK" -o /dev/null
+          echo "production rebuild requested"

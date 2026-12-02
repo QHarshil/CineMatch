@@ -1,17 +1,18 @@
-name: Weekly maintenance
+name: Maintenance
 # Deletes guest accounts with no session activity for 30 days. The call also
-# counts as database activity, so the free Supabase project is never idle
-# long enough to pause (7 days). Needs the repo secrets SUPABASE_URL and
-# SUPABASE_SECRET_KEY.
+# counts as database activity, so the free Supabase project does not pause
+# after 7 idle days. It runs twice a week because GitHub can delay or skip a
+# scheduled run, and a weekly run sits on the pause boundary. Needs the repo
+# secrets SUPABASE_URL and SUPABASE_SECRET_KEY.
 on:
   schedule:
-    - cron: "0 7 * * 1" # Mondays, 07:00 UTC
+    - cron: "0 7 * * 1,4" # Mondays and Thursdays, 07:00 UTC
   workflow_dispatch: {}
 
 permissions: {}
 
 concurrency:
-  group: weekly-maintenance
+  group: maintenance
   cancel-in-progress: false
 
 jobs:

@@ -29,13 +29,31 @@ ensure_service_accounts() {
   ensure_sa cinematch-edge "CineMatch edge Worker"
 }
 
-# Fails when a service still allows unauthenticated calls.
+# Removes public invoker bindings from an existing service, so the revision
+# about to be deployed never serves unauthenticated callers.
+revoke_public_access() {
+  gcloud run services describe "$1" --region "$2" >/dev/null 2>&1 || return 0
+  local member
+  for member in allUsers allAuthenticatedUsers; do
+    gcloud run services remove-iam-policy-binding "$1" --region "$2" \
+      --member "$member" --role roles/run.invoker >/dev/null 2>&1 || true
+  done
+}
+
+# Fails when a service still allows unauthenticated calls, either through a
+# public binding or with the invoker IAM check turned off.
 assert_private() {
-  local members
+  local members disabled
   members="$(gcloud run services get-iam-policy "$1" --region "$2" \
     --flatten='bindings[].members' --format='value(bindings.members)')"
   if grep -qx 'allUsers\|allAuthenticatedUsers' <<<"$members"; then
     echo "$1 is still public: $(grep -x 'allUsers\|allAuthenticatedUsers' <<<"$members" | tr '\n' ' ')" >&2
+    return 1
+  fi
+  disabled="$(gcloud run services describe "$1" --region "$2" \
+    --format='value(metadata.annotations."run.googleapis.com/invoker-iam-disabled")')"
+  if [[ "$disabled" == "true" ]]; then
+    echo "$1 has the invoker IAM check disabled" >&2
     return 1
   fi
   echo "$1 accepts IAM-authenticated callers only"

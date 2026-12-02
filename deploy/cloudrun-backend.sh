@@ -96,10 +96,12 @@ add_optional EMBED_DAILY_LIMIT "$(get EMBED_DAILY_LIMIT)"
 add_optional EMBED_MODEL "$(get EMBED_MODEL)"
 add_optional RANKER_MODEL "$(get RANKER_MODEL)"
 
+revoke_public_access cinematch-backend "$REGION"
 gcloud run deploy cinematch-backend \
   --source "$REPO_ROOT/backend" \
   --region "$REGION" \
   --no-allow-unauthenticated \
+  --invoker-iam-check \
   --service-account "$BACKEND_SA" \
   --memory 256Mi \
   --cpu 1 \

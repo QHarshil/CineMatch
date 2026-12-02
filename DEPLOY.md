@@ -185,6 +185,24 @@ above include the guardrails that bound spend:
 - The Worker rate-limits per IP before a request reaches Cloud Run, and the Go
   API limits again (60 req/min per IP, tighter per endpoint).
 
+### Free-tier budget
+
+Cloud Run's free tier is 180,000 vCPU-seconds, 360,000 GiB-seconds and 2
+million requests a month. CPU runs out first: about 6,000 vCPU-seconds a day.
+A request is billed for its whole duration, at least 100 ms, and an assistant
+stream for as long as it is open. The caps split that day:
+
+| Consumer | Cap | Typical cost per day at the cap |
+|----------|-----|---------------------------------|
+| Assistant streams | `ASSISTANT_DAILY_SECONDS=2400`, held at the 75 s run timeout per run in flight | 2,400 s at most |
+| Everything else that reaches Cloud Run | `ORIGIN_DAILY_BUDGET=8000` requests at the Worker | about 2,400 s at 0.3 s per request |
+| Ranker, cold starts, kill switch | none | the remaining ~1,200 s |
+
+Edge cache hits never reach Cloud Run. Past a cap the site still serves its
+static pages from Vercel; the API answers 503 until 00:00 UTC, and the
+assistant answers from search. A flood can make the API unavailable for the
+rest of the day, but it cannot bill.
+
 These caps bound cost in real time. The backstop that guarantees a hard ceiling
 is a budget that disables billing when breached. Run all of this against the
 dedicated CineMatch project.

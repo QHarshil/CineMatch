@@ -11,10 +11,12 @@ REGION="${REGION:-us-central1}"
 source "$REPO_ROOT/deploy/service-accounts.sh"
 ensure_service_accounts
 
+revoke_public_access cinematch-ranker "$REGION"
 gcloud run deploy cinematch-ranker \
   --source "$REPO_ROOT/ranker" \
   --region "$REGION" \
   --no-allow-unauthenticated \
+  --invoker-iam-check \
   --service-account "$RANKER_SA" \
   --memory 512Mi \
   --cpu 1 \

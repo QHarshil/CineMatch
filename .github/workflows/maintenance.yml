@@ -1,6 +1,7 @@
 name: Maintenance
-# Deletes guest accounts with no session activity for 30 days. The call also
-# counts as database activity, so the free Supabase project does not pause
+# Deletes guest accounts with no session activity for 30 days, expired
+# session preferences, and preference history older than 30 days. The calls
+# count as database activity, so the free Supabase project does not pause
 # after 7 idle days. It runs twice a week because GitHub can delay or skip a
 # scheduled run, and a weekly run sits on the pause boundary. Needs the repo
 # secrets SUPABASE_URL and SUPABASE_SECRET_KEY.
@@ -31,3 +32,14 @@ jobs:
             -H "Content-Type: application/json" \
             -d '{}')"
           echo "deleted $removed guest accounts"
+      - name: Delete expired session preferences
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          removed="$(curl -sSf --max-time 30 -X POST "$SUPABASE_URL/rest/v1/rpc/purge_expired_session_facets" \
+            -H "apikey: $SUPABASE_SECRET_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')"
+          echo "deleted $removed preference rows"

@@ -289,3 +289,212 @@ begin
     raise exception 'service_role cannot execute match_movies';
   end if;
 end $$;
+
+-- 0017 preference facets. Clients read their own rows and the vocabulary and
+-- write nothing; the functions are for the backend only.
+do $$
+declare
+  fn text;
+begin
+  foreach fn in array array[
+    'public.upsert_preference_facet(uuid, text, uuid, text, text, uuid, text, text, real, text, uuid, integer)',
+    'public.active_preference_facets(uuid, uuid)', 'public.delete_preference_facet(uuid, uuid)',
+    'public.clear_preference_facets(uuid, text, uuid)', 'public.keep_preference_facet(uuid, uuid)',
+    'public.purge_expired_session_facets()'] loop
+    if has_function_privilege('anon', fn, 'execute') or has_function_privilege('authenticated', fn, 'execute') then
+      raise exception 'a client role can execute %', fn;
+    end if;
+    if not has_function_privilege('service_role', fn, 'execute') then
+      raise exception 'service_role cannot execute %', fn;
+    end if;
+  end loop;
+end $$;
+
+set role service_role;
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000000000a1';
+  conv uuid := '00000000-0000-0000-0000-00000000c001';
+  res record;
+  first_id uuid;
+  n integer;
+begin
+  select * into res from public.upsert_preference_facet(a, 'persistent', null, 'genre', 'horror', null, 'avoid', 'strong', 1, 'stated');
+  if res.status <> 'created' then raise exception 'first write: %', res; end if;
+  first_id := res.facet_id;
+
+  select * into res from public.upsert_preference_facet(a, 'persistent', null, 'genre', 'horror', null, 'avoid', 'strong', 1, 'stated');
+  if res.status <> 'unchanged' or res.facet_id <> first_id then raise exception 'repeat write: %', res; end if;
+
+  -- An inferred write never replaces a stated one, even in the other polarity.
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'genre', 'horror', null, 'avoid', 'strong', 1, 'stated');
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'genre', 'horror', null, 'prefer', 'mild', 0.4, 'inferred');
+  if res.status <> 'unchanged' then raise exception 'inferred replaced stated: %', res; end if;
+
+  -- A stated change of polarity is a correction and supersedes the old row.
+  select * into res from public.upsert_preference_facet(a, 'persistent', null, 'genre', 'horror', null, 'prefer', 'mild', 1, 'stated');
+  if res.status <> 'updated' then raise exception 'correction: %', res; end if;
+  if (select source from public.preference_facets where id = res.facet_id) <> 'corrected' then
+    raise exception 'polarity change not stored as corrected';
+  end if;
+  if (select superseded_by from public.preference_facets where id = first_id) <> res.facet_id then
+    raise exception 'old row not superseded';
+  end if;
+  if (select count(*) from public.active_preference_facets(a, conv) where facet = 'genre' and value = 'horror') <> 2 then
+    raise exception 'active facets should hold one saved and one session horror row';
+  end if;
+
+  -- Session facets from another conversation stay out.
+  if exists (select 1 from public.active_preference_facets(a, gen_random_uuid()) where scope = 'session') then
+    raise exception 'another conversation''s session facets were returned';
+  end if;
+
+  -- Deleting the active row removes the row it replaced.
+  if not public.delete_preference_facet(a, res.facet_id) then raise exception 'delete returned false'; end if;
+  if exists (select 1 from public.preference_facets where id = first_id) then raise exception 'history survived delete'; end if;
+  if public.delete_preference_facet('00000000-0000-0000-0000-0000000000b2', (select id from public.preference_facets where user_id = a limit 1)) then
+    raise exception 'user b deleted user a''s facet';
+  end if;
+
+  -- A title facet names a catalog title.
+  select * into res from public.upsert_preference_facet(a, 'persistent', null, 'title', null,
+    (select id from public.movies where tmdb_id = 2), 'avoid', 'strong', 1, 'stated');
+  if res.status <> 'created' or (select title from public.active_preference_facets(a) where facet = 'title') <> 'Title 2' then
+    raise exception 'title facet: %', res;
+  end if;
+
+  -- Caps: 30 saved and 20 per conversation; a capped write leaves nothing.
+  perform public.clear_preference_facets(a);
+  insert into public.preference_facets (user_id, scope, facet, value, polarity, strength, source)
+  select a, 'persistent', facet, value, 'prefer', 'mild', 'stated'
+  from public.preference_vocab where facet in ('genre', 'language') order by facet, value limit 30;
+  select * into res from public.upsert_preference_facet(a, 'persistent', null, 'era', '1980s', null, 'prefer', 'mild', 1, 'stated');
+  if res.status <> 'limit' or res.facet_id is not null then raise exception 'saved cap not applied: %', res; end if;
+  if (select count(*) from public.preference_facets where user_id = a and facet = 'era') <> 0 then raise exception 'capped write stored a row'; end if;
+  insert into public.preference_facets (user_id, scope, conversation_id, expires_at, facet, value, polarity, strength, source)
+  select a, 'session', conv, now() + interval '1 hour', facet, value, 'prefer', 'mild', 'inferred'
+  from public.preference_vocab where facet = 'genre' order by value limit 20;
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'era', '1980s', null, 'prefer', 'mild', 1, 'stated');
+  if res.status <> 'limit' then raise exception 'session cap not applied: %', res; end if;
+  select * into res from public.upsert_preference_facet(a, 'session', gen_random_uuid(), 'era', '1980s', null, 'prefer', 'mild', 1, 'stated');
+  if res.status <> 'created' then raise exception 'another conversation counted toward the cap: %', res; end if;
+
+  -- Expired session rows are invisible, free their key, and are purged.
+  perform public.clear_preference_facets(a);
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'runtime', 'le90', null, 'prefer', 'strong', 1, 'stated');
+  if (select expires_at from public.preference_facets where id = res.facet_id) not between now() + interval '23 hours' and now() + interval '25 hours' then
+    raise exception 'session row does not expire in 24 hours';
+  end if;
+  update public.preference_facets set expires_at = now() - interval '1 minute' where id = res.facet_id;
+  if exists (select 1 from public.active_preference_facets(a, conv)) then raise exception 'expired session facet returned'; end if;
+  if public.purge_expired_session_facets() <> 1 then raise exception 'purge did not remove the expired row'; end if;
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'runtime', 'le90', null, 'prefer', 'strong', 1, 'stated');
+  update public.preference_facets set expires_at = now() - interval '1 minute' where id = res.facet_id;
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'runtime', 'le90', null, 'prefer', 'strong', 1, 'stated');
+  if res.status <> 'created' then raise exception 'an expired row blocked its key: %', res; end if;
+
+  -- Keeping a session facet saves it as stated and removes the session row.
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'language', 'ko', null, 'prefer', 'mild', 0.5, 'inferred');
+  first_id := res.facet_id;
+  select * into res from public.keep_preference_facet(a, first_id);
+  if res.status <> 'created' then raise exception 'keep: %', res; end if;
+  if exists (select 1 from public.preference_facets where id = first_id) then raise exception 'kept session row remained'; end if;
+  if (select source || '/' || scope from public.preference_facets where id = res.facet_id) <> 'stated/persistent' then
+    raise exception 'kept facet is not a stated saved facet';
+  end if;
+  select * into res from public.upsert_preference_facet(a, 'session', conv, 'language', 'ja', null, 'prefer', 'mild', 1, 'stated');
+  select count(*) into n from public.keep_preference_facet('00000000-0000-0000-0000-0000000000b2', res.facet_id);
+  if n <> 0 or exists (select 1 from public.preference_facets where user_id = '00000000-0000-0000-0000-0000000000b2')
+     or not exists (select 1 from public.preference_facets where id = res.facet_id) then
+    raise exception 'keep worked on another user''s row';
+  end if;
+  perform public.clear_preference_facets(a);
+end $$;
+
+-- Constraints reject what the functions must never store.
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000000000a1';
+  attempt text;
+begin
+  foreach attempt in array array[
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'genre', 'sludge', null, 'prefer', 'mild', 1, 'stated')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'mood', 'dark', null, 'prefer', 'mild', 1, 'stated')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'genre', 'horror', null, 'avoid', 'mild', 1, 'inferred')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'session', null, 'genre', 'horror', null, 'avoid', 'mild', 1, 'stated')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'runtime', 'le90', null, 'avoid', 'mild', 1, 'stated')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'title', 'Oldboy', null, 'prefer', 'mild', 1, 'stated')$q$,
+    $q$select public.upsert_preference_facet('00000000-0000-0000-0000-0000000000a1', 'persistent', null, 'genre', 'horror', null, 'avoid', 'always', 1, 'stated')$q$,
+    $q$update public.assistant_runs set policy_features = '{"n_candidates": "six"}' where id = (select id from public.assistant_runs limit 1)$q$,
+    $q$update public.assistant_runs set policy_features = '[1, 2]' where id = (select id from public.assistant_runs limit 1)$q$,
+    $q$update public.assistant_runs set policy_action = 'shrug' where id = (select id from public.assistant_runs limit 1)$q$
+  ] loop
+    begin
+      execute attempt;
+      raise exception 'accepted: %', attempt;
+    exception
+      when check_violation or foreign_key_violation or not_null_violation then null;
+    end;
+  end loop;
+  if exists (select 1 from public.preference_facets where user_id = a) then raise exception 'a rejected write left a row'; end if;
+  update public.assistant_runs set policy_features = '{"n_candidates": 12, "top_gap": 0.08}', policy_action = 'ask',
+    policy_propensity = 0.4, policy_version = 'clarify-v1', conversation_id = gen_random_uuid(), turn_index = 2
+  where id = (select id from public.assistant_runs limit 1);
+end $$;
+
+-- Facets never reach the taste vector.
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000000000a1';
+  before_vec vector;
+begin
+  perform public.refresh_user_embedding(a);
+  select embedding into before_vec from public.user_embeddings where user_id = a;
+  if before_vec is null then raise exception 'user a has no taste vector to compare'; end if;
+  perform public.upsert_preference_facet(a, 'persistent', null, 'genre', 'comedy', null, 'avoid', 'must', 1, 'stated');
+  perform public.upsert_preference_facet(a, 'persistent', null, 'title', null, (select id from public.movies where tmdb_id = 9), 'prefer', 'strong', 1, 'stated');
+  perform public.refresh_user_embedding(a);
+  if (select embedding from public.user_embeddings where user_id = a) <> before_vec then
+    raise exception 'facets changed the taste vector';
+  end if;
+end $$;
+
+-- Under RLS, people see only their own facets and cannot write any.
+reset role;
+do $$ begin perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false); end $$;
+set role authenticated;
+do $$
+begin
+  if (select count(*) from public.preference_facets) <> 2 then raise exception 'user a does not see their facets'; end if;
+  if (select count(*) from public.preference_vocab) < 50 then raise exception 'vocabulary not readable'; end if;
+  begin
+    insert into public.preference_facets (user_id, scope, facet, value, polarity, strength, source)
+    values ('00000000-0000-0000-0000-0000000000a1', 'persistent', 'genre', 'drama', 'prefer', 'mild', 'stated');
+    raise exception 'client inserted a facet';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.preference_facets set strength = 'must';
+    raise exception 'client updated a facet';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.preference_facets;
+    raise exception 'client deleted a facet';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.preference_vocab values ('genre', 'sludge');
+    raise exception 'client extended the vocabulary';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false); end $$;
+set role authenticated;
+do $$
+begin
+  if exists (select 1 from public.preference_facets) then raise exception 'user b sees user a''s facets'; end if;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claim.sub', '', false); end $$;

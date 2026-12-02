@@ -148,6 +148,9 @@ current release three steps depend on each other:
   (`refresh_user_embedding`, `match_movies_for_user`, and the reservation's
   global caps). Apply both before deploying the backend. The backend that is
   live now keeps working against them.
+- `0017` adds the assistant's preference tables and
+  `purge_expired_session_facets`, which the maintenance workflow calls. Apply
+  it before the backend that reads preferences; the live backend ignores it.
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
 

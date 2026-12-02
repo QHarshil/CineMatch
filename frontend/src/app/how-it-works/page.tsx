@@ -1,4 +1,4 @@
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { readCatalog } from "@/lib/supabase-public";
 import { posterTitles } from "@/lib/catalog";
 import { PipelineDiagram } from "./pipeline-diagram";
 import { SimilarMoviesDemo } from "./similar-movies-demo";
@@ -14,13 +14,7 @@ export const metadata = {
     "How CineMatch retrieves and ranks titles: pgvector retrieval, a LambdaMART re-ranker, hybrid search, and a grounded assistant, with the evals behind each.",
 };
 
-async function fetchSeedMovies() {
-  try {
-    return await posterTitles(await createSupabaseServerClient(), 30);
-  } catch {
-    return [];
-  }
-}
+export const revalidate = 3600;
 
 const FEATURE_WEIGHTS = [
   {
@@ -92,7 +86,7 @@ const TECH_STACK = [
 ];
 
 export default async function HowItWorksPage() {
-  const seedMovies = await fetchSeedMovies();
+  const seedMovies = await readCatalog((db) => posterTitles(db, 30), []);
 
   return (
     <article className="min-h-screen font-serif">

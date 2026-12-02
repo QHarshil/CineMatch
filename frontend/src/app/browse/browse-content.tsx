@@ -1,14 +1,13 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { Film, ChevronDown } from "lucide-react";
 import type { Movie, RetrievalMode } from "@/types/movie";
 import { discoverTitles } from "@/lib/api";
 import { MovieCard } from "@/components/movie-card";
-import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
-import { browseTitles, type CatalogSort } from "@/lib/catalog";
-
-const PAGE_SIZE = 30;
+import { loadSupabaseBrowserClient } from "@/lib/supabase-loader";
+import { BROWSE_PAGE_SIZE, browseTitles, type CatalogSort } from "@/lib/catalog";
 
 type SortOption = CatalogSort;
 
@@ -30,32 +29,43 @@ const RETRIEVAL_NOTES: Record<RetrievalMode, string> = {
 const GRID_CARD_SIZES =
   "(min-width: 1280px) 228px, (min-width: 1024px) calc(20vw - 29px), (min-width: 768px) calc(25vw - 23px), (min-width: 640px) calc(33.3vw - 24px), calc(50vw - 26px)";
 
+// One row at five columns, two rows on a phone: the posters a first paint shows.
+const ABOVE_FOLD_CARDS = 5;
+
 interface BrowseContentProps {
   genres: string[];
+  /** The first page of popular titles, prerendered with the page. */
+  initialTitles: Movie[];
   searchQuery: string;
 }
 
-export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
+/** Reads ?q= and keys the view by it, so each search mounts fresh in its loading state. */
+export function BrowseFromQuery({ genres, initialTitles }: Omit<BrowseContentProps, "searchQuery">) {
+  const searchQuery = useSearchParams().get("q")?.trim() ?? "";
+  return <BrowseContent key={searchQuery} genres={genres} initialTitles={initialTitles} searchQuery={searchQuery} />;
+}
+
+export function BrowseContent({ genres, initialTitles, searchQuery }: BrowseContentProps) {
+  const isSearchMode = searchQuery.length > 0;
   const [activeGenre, setActiveGenre] = useState("All");
   const [sort, setSort] = useState<SortOption>("popular");
-  const [movies, setMovies] = useState<Movie[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [movies, setMovies] = useState<Movie[]>(isSearchMode ? [] : initialTitles);
+  const [loading, setLoading] = useState(isSearchMode);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
+  const [hasMore, setHasMore] = useState(!isSearchMode && initialTitles.length === BROWSE_PAGE_SIZE);
   const [sortOpen, setSortOpen] = useState(false);
   const [retrieval, setRetrieval] = useState<RetrievalMode | null>(null);
   const sortRef = useRef<HTMLDivElement>(null);
-  const supabase = useRef(createSupabaseBrowserClient());
 
-  const isSearchMode = searchQuery.length > 0;
-
+  // The first page is prerendered, so the client loads on the first filter,
+  // sort, or Load more.
   const fetchFromSupabase = useCallback(
-    (genre: string, sortKey: SortOption, offset: number) =>
-      browseTitles(supabase.current, {
+    async (genre: string, sortKey: SortOption, offset: number) =>
+      browseTitles(await loadSupabaseBrowserClient(), {
         genre: genre === "All" ? undefined : genre,
         sort: sortKey,
         offset,
-        limit: PAGE_SIZE,
+        limit: BROWSE_PAGE_SIZE,
       }),
     [],
   );
@@ -68,7 +78,7 @@ export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
           return { results, mode, more: false };
         }
         const results = await fetchFromSupabase(genre, sortKey, 0);
-        return { results, mode: null, more: results.length === PAGE_SIZE };
+        return { results, mode: null, more: results.length === BROWSE_PAGE_SIZE };
       } catch {
         return { results: [] as Movie[], mode: null, more: false };
       }
@@ -88,9 +98,10 @@ export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
     showFirstPage(await fetchFirstPage(genre, sortKey));
   }
 
-  // The page keys this component by query, so each search mounts it fresh in
-  // the loading state; filter and sort changes call loadInitial directly.
+  // The catalog view starts from the prerendered page. A search runs on
+  // mount; filter and sort changes call loadInitial directly.
   useEffect(() => {
+    if (!isSearchMode) return;
     let cancelled = false;
     fetchFirstPage("All", "popular").then((page) => {
       if (!cancelled) showFirstPage(page);
@@ -98,7 +109,7 @@ export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
     return () => {
       cancelled = true;
     };
-  }, [fetchFirstPage, showFirstPage]);
+  }, [isSearchMode, fetchFirstPage, showFirstPage]);
 
   function handleGenreChange(genre: string) {
     setActiveGenre(genre);
@@ -116,7 +127,7 @@ export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
     try {
       const results = await fetchFromSupabase(activeGenre, sort, movies.length);
       setMovies((prev) => [...prev, ...results]);
-      setHasMore(results.length === PAGE_SIZE);
+      setHasMore(results.length === BROWSE_PAGE_SIZE);
     } catch {
       setHasMore(false);
     } finally {
@@ -204,8 +215,8 @@ export function BrowseContent({ genres, searchQuery }: BrowseContentProps) {
       {!loading && movies.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {movies.map((movie) => (
-              <MovieCard key={movie.id} movie={movie} sizes={GRID_CARD_SIZES} />
+            {movies.map((movie, index) => (
+              <MovieCard key={movie.id} movie={movie} sizes={GRID_CARD_SIZES} aboveFold={index < ABOVE_FOLD_CARDS} />
             ))}
           </div>
 

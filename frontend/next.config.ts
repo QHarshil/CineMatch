@@ -5,13 +5,21 @@ import { TMDB_DEVICE_SIZES, TMDB_IMAGE_SIZES } from "./src/lib/tmdb-image";
 // Only the dev server's fast refresh needs eval.
 const devEval = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
 
+// The origin only: a source with a path would match that exact path and
+// block every API route under it.
+const API_ORIGIN = new URL(API_BASE).origin;
+
+// Turnstile's script, its challenge iframe, and the requests it makes.
+const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 const cspDirectives = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${devEval}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
+  `script-src 'self' 'unsafe-inline'${devEval} ${TURNSTILE_ORIGIN}`,
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   "img-src 'self' data: https://image.tmdb.org",
-  `connect-src 'self' https://*.supabase.co wss://*.supabase.co ${API_BASE}`,
+  `connect-src 'self' https://*.supabase.co wss://*.supabase.co ${API_ORIGIN} ${TURNSTILE_ORIGIN}`,
+  `frame-src ${TURNSTILE_ORIGIN}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -35,6 +43,10 @@ const nextConfig: NextConfig = {
     loaderFile: "./src/lib/tmdb-image.ts",
     imageSizes: TMDB_IMAGE_SIZES,
     deviceSizes: TMDB_DEVICE_SIZES,
+  },
+  // Search lives on Browse; the redirect carries ?q= across unchanged.
+  async redirects() {
+    return [{ source: "/search", destination: "/browse", permanent: false }];
   },
   async headers() {
     return [

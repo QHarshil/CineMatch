@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { SplitHeading } from "@/components/motion/split-heading";
 import { ScrambleCycle } from "@/components/motion/scramble-cycle";
 import { VantaNet } from "@/components/motion/vanta-net";
 
@@ -54,12 +53,9 @@ export function LandingHero({ catalogSize }: { catalogSize: number }) {
           grounded agent
         </p>
 
-        <SplitHeading
-          as="h1"
-          immediate
-          text="Describe a mood. Get a film that exists."
-          className="mx-auto mt-6 max-w-4xl font-heading text-4xl font-semibold uppercase leading-[1.02] tracking-tight text-foreground sm:text-6xl lg:text-7xl"
-        />
+        <h1 className="rise-in mx-auto mt-6 max-w-4xl font-heading text-4xl font-semibold uppercase leading-[1.02] tracking-tight text-foreground sm:text-6xl lg:text-7xl">
+          Describe a mood. Get a film that exists.
+        </h1>
 
         <p className="mx-auto mt-6 max-w-2xl font-serif text-lg leading-relaxed text-muted-foreground">
           CineMatch pairs a two-stage recommender with a grounded AI assistant. It searches {size} films and series by

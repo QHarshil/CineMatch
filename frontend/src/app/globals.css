@@ -177,6 +177,24 @@
   }
 }
 
+/*
+ * Entrance for above-the-fold headlines. The text paints in the first frame
+ * and only its offset animates, so it counts toward LCP at first paint.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .rise-in {
+    animation: rise-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes rise-in {
+  from {
+    transform: translateY(0.4em);
+  }
+  to {
+    transform: none;
+  }
+}
+
 /* Pointer-following glow for SpotlightCard; position comes from --spot-x/y. */
 .spotlight-card__glow {
   background: radial-gradient(

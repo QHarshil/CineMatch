@@ -1,20 +1,27 @@
 import { notFound } from "next/navigation";
 import Image from "next/image";
-import { fetchMovieById } from "@/lib/api";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { nearestTitles } from "@/lib/catalog";
+import { readCatalog } from "@/lib/supabase-public";
+import { allTitleIds, movieById, similarMovies } from "@/lib/catalog";
 import { InteractionButtons } from "./interaction-buttons";
 import { ScrollRow } from "@/components/scroll-row";
 import { MovieRatings } from "@/components/movie-ratings";
 import { tmdbImage } from "@/lib/tmdb-image";
 import type { Movie } from "@/types/movie";
 
-export const dynamic = "force-dynamic";
+// Every title is prerendered, and an unknown ID gets the static 404 without
+// running a function. Titles added later appear after the next deploy.
+export const dynamicParams = false;
+export const revalidate = 86400;
 
+export async function generateStaticParams(): Promise<{ id: string }[]> {
+  const ids = await readCatalog(allTitleIds, []);
+  return ids.map((id) => ({ id }));
+}
+
+// A missing row of similar titles still leaves a useful page.
 async function fetchSimilarMovies(movie: Movie): Promise<Movie[]> {
   try {
-    const { neighbors } = await nearestTitles(await createSupabaseServerClient(), movie.id, 15);
-    return neighbors;
+    return await readCatalog((db) => similarMovies(db, movie.id, 15), []);
   } catch {
     return [];
   }
@@ -30,24 +37,28 @@ function formatRuntime(minutes: number): string {
 export default async function MovieDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  let movie: Movie;
-  try {
-    movie = await fetchMovieById(id);
-  } catch {
-    notFound();
-  }
+  const movie = await readCatalog((db) => movieById(db, id), null);
+  if (!movie) notFound();
 
   const posterUrl = movie.poster_path ? tmdbImage(movie.poster_path) : null;
 
   const backdropUrl = movie.backdrop_path ? tmdbImage(movie.backdrop_path) : null;
 
-  const similarMovies = await fetchSimilarMovies(movie);
+  const neighbors = await fetchSimilarMovies(movie);
 
   return (
     <div className="-mt-16">
       <div className="relative h-[55vh] min-h-[400px] w-full overflow-hidden">
         {backdropUrl ? (
-          <Image src={backdropUrl} alt="" fill sizes="100vw" className="object-cover" priority />
+          <Image
+            src={backdropUrl}
+            alt=""
+            fill
+            sizes="100vw"
+            className="object-cover"
+            loading="eager"
+            fetchPriority="high"
+          />
         ) : (
           <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-background to-background" />
         )}
@@ -66,7 +77,7 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
                 fill
                 sizes="(min-width: 640px) 256px, 160px"
                 className="object-cover"
-                priority
+                loading="eager"
               />
             ) : (
               <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No poster</div>
@@ -127,9 +138,9 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
         <InteractionButtons movieId={movie.id} />
       </div>
 
-      {similarMovies.length > 0 && (
+      {neighbors.length > 0 && (
         <div className="mx-auto max-w-7xl px-4 py-10 lg:px-8">
-          <ScrollRow title="Similar Titles" movies={similarMovies} />
+          <ScrollRow title="Similar Titles" movies={neighbors} />
         </div>
       )}
     </div>

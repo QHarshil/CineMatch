@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { becauseYouLiked, browseTitles, catalogGenres, nearestTitles } from "./catalog";
+import { MOVIE_FIELDS, becauseYouLiked, browseTitles, catalogGenres, nearestTitles, similarMovies } from "./catalog";
 import { arrival } from "@/test/fixtures";
 import type { Movie } from "@/types/movie";
 
@@ -51,9 +51,10 @@ const has = (calls: Call[], method: string, ...args: unknown[]) =>
   calls.some(([m, ...a]) => m === method && JSON.stringify(a) === JSON.stringify(args));
 
 describe("catalog", () => {
-  it("lists each genre once, sorted", async () => {
-    const { db } = fakeClient(() => [{ genres: ["Drama", "Crime"] }, { genres: ["Crime"] }, { genres: null }]);
+  it("reads the genre list from the catalog_genres RPC", async () => {
+    const { db, queries } = fakeClient((table) => (table === "rpc:catalog_genres" ? ["Crime", "Drama"] : []));
     expect(await catalogGenres(db)).toEqual(["Crime", "Drama"]);
+    expect(queries.map((q) => q.table)).toEqual(["rpc:catalog_genres"]);
   });
 
   it("filters browse pages by genre only when one is chosen", async () => {
@@ -66,14 +67,38 @@ describe("catalog", () => {
     expect(has(queries[1].calls, "contains", "genres", ["Horror"])).toBe(true);
   });
 
-  it("leaves the seed out of its nearest titles", async () => {
-    const seed = { title: "Arrival", embedding: "[0.1]" };
-    const { db } = fakeClient((table) =>
-      table === "movies" ? seed : [movie("seed", ["Drama"]), movie("a", ["Drama"]), movie("b", ["Drama"])],
-    );
-    const { seedTitle, neighbors } = await nearestTitles(db, "seed", 2);
+  it("ranks neighbors in the database and reads only the seed's title", async () => {
+    const neighbor = {
+      id: "a",
+      title: "Contact",
+      genres: ["Drama"],
+      vote_average: 7,
+      poster_path: "/c.jpg",
+      similarity: 0.8,
+    };
+    const { db, queries } = fakeClient((table) => (table === "movies" ? { title: "Arrival" } : [neighbor]));
+    const { seedTitle, neighbors } = await nearestTitles(db, "seed", 5);
+
     expect(seedTitle).toBe("Arrival");
-    expect(neighbors.map((n) => n.id)).toEqual(["a", "b"]);
+    expect(neighbors).toEqual([neighbor]);
+    const rpc = queries.find((q) => q.table === "rpc:similar_titles");
+    expect(rpc && has(rpc.calls, "args", { seed_id: "seed", match_count: 5 })).toBe(true);
+    const selects = queries.flatMap((q) => q.calls.filter(([m]) => m === "select").map(([, columns]) => columns));
+    expect(selects).toEqual(["title"]);
+    expect(queries.some((q) => q.table === "rpc:match_movies")).toBe(false);
+  });
+
+  it("returns full rows for similar titles in similarity order", async () => {
+    const ranked = [
+      { id: "b", similarity: 0.9 },
+      { id: "a", similarity: 0.7 },
+    ];
+    const { db, queries } = fakeClient((table) =>
+      table === "movies" ? [movie("a", ["Drama"]), movie("b", ["Drama"])] : ranked,
+    );
+    expect((await similarMovies(db, "seed", 2)).map((m) => m.id)).toEqual(["b", "a"]);
+    expect(has(queries[1].calls, "in", "id", ["b", "a"])).toBe(true);
+    expect(has(queries[1].calls, "select", MOVIE_FIELDS)).toBe(true);
   });
 
   it("shows each title once across because-you-liked rows", async () => {

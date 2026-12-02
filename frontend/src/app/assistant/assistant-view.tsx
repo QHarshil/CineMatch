@@ -5,9 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowUpRight, RotateCcw } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { CaptchaChallenge, CaptchaError, type CaptchaHandle } from "@/components/captcha-challenge";
 import { useAssistant } from "@/hooks/use-assistant";
 import { formatReset, MAX_TURN_CHARS } from "@/lib/assistant-session";
-import { SplitHeading } from "@/components/motion/split-heading";
 import { AgentTrace } from "./agent-trace";
 import { Composer } from "./composer";
 import { ExchangeView } from "./exchange-view";
@@ -57,14 +57,19 @@ function SignedOut() {
   const { signInAsGuest } = useAuth();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const captcha = useRef<CaptchaHandle>(null);
 
   async function tryAsGuest() {
     setPending(true);
     setError(null);
     try {
-      await signInAsGuest();
-    } catch {
-      setError("Guest access is not available right now. Sign in with email instead.");
+      await signInAsGuest(await captcha.current?.getToken());
+    } catch (err) {
+      setError(
+        err instanceof CaptchaError
+          ? err.message
+          : "Guest access is not available right now. Sign in with email instead.",
+      );
       setPending(false);
     }
   }
@@ -72,12 +77,9 @@ function SignedOut() {
   return (
     <div className="mx-auto flex max-w-2xl flex-col items-center px-6 py-24 text-center">
       <p className="eyebrow text-primary">Grounded assistant</p>
-      <SplitHeading
-        as="h1"
-        immediate
-        text="Ask for a mood. Get titles that exist."
-        className="mt-5 font-heading text-4xl font-semibold uppercase leading-[1.05] tracking-tight text-foreground sm:text-5xl"
-      />
+      <h1 className="rise-in mt-5 font-heading text-4xl font-semibold uppercase leading-[1.05] tracking-tight text-foreground sm:text-5xl">
+        Ask for a mood. Get titles that exist.
+      </h1>
       <p className="mt-6 font-serif text-lg leading-relaxed text-muted-foreground">
         An agent that searches the catalog with hybrid retrieval, reads your taste, and calls the recommender. It can
         only recommend titles its tools returned, and you can watch every step it takes.
@@ -98,6 +100,7 @@ function SignedOut() {
           Sign in with email
         </Link>
       </div>
+      <CaptchaChallenge ref={captcha} action="guest" className="mt-4 w-full max-w-sm" />
       {error && <p className="mt-4 font-mono text-xs text-destructive">{error}</p>}
       <p className="mt-6 font-mono text-[11px] text-muted-foreground">No password. Guests get a smaller daily limit.</p>
     </div>
@@ -176,12 +179,9 @@ export function AssistantView() {
             <div className="flex-1">
               {exchanges.length === 0 ? (
                 <div className="px-6 py-16 lg:px-8">
-                  <SplitHeading
-                    as="h2"
-                    immediate
-                    text="What are you in the mood for?"
-                    className="max-w-xl font-heading text-3xl font-semibold uppercase leading-[1.05] tracking-tight text-foreground sm:text-4xl"
-                  />
+                  <h2 className="rise-in max-w-xl font-heading text-3xl font-semibold uppercase leading-[1.05] tracking-tight text-foreground sm:text-4xl">
+                    What are you in the mood for?
+                  </h2>
                   <p className="mt-4 max-w-xl font-serif text-lg leading-relaxed text-muted-foreground">
                     Describe a mood, name a title you loved, or ask from your own taste. Every pick comes from the
                     catalog, and the trace shows each step the agent takes.

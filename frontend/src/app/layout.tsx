@@ -3,21 +3,21 @@ import { Fraunces, Newsreader, Inter, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
 import { Header } from "@/components/header";
 import { ToastProvider } from "@/components/toast";
-import { SmoothScroll } from "@/components/motion/smooth-scroll";
 import "./globals.css";
 
+// Variable fonts cover every weight in one file per style. Only Newsreader,
+// the body copy, is preloaded; the rest swap in when first used.
 const fraunces = Fraunces({
   variable: "--font-fraunces",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "900"],
-  style: ["normal", "italic"],
   display: "swap",
+  preload: false,
 });
 
+// Italic is kept for the assistant trace's title lists.
 const newsreader = Newsreader({
   variable: "--font-newsreader",
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
   style: ["normal", "italic"],
   display: "swap",
 });
@@ -26,13 +26,14 @@ const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
   display: "swap",
+  preload: false,
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
-  weight: ["400", "500", "700"],
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -57,10 +58,8 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <AuthProvider>
           <ToastProvider>
-            <SmoothScroll>
-              <Header />
-              <main className="flex-1">{children}</main>
-            </SmoothScroll>
+            <Header />
+            <main className="flex-1">{children}</main>
           </ToastProvider>
         </AuthProvider>
       </body>

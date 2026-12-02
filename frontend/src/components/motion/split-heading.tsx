@@ -7,8 +7,6 @@ interface SplitHeadingProps {
   text: string;
   as?: ElementType;
   className?: string;
-  /** Start as soon as it mounts, for above-the-fold headlines. */
-  immediate?: boolean;
   delay?: number;
 }
 
@@ -16,8 +14,10 @@ interface SplitHeadingProps {
  * Headline that rises line by line out of a mask as it enters the viewport.
  * Adapted from React Bits SplitText (MIT + Commons Clause, reactbits.dev),
  * rebuilt on GSAP's masked line splitting with a reduced-motion guard.
+ * Below the fold only: the split hides the words until fonts load, which
+ * would delay LCP. Above-the-fold headlines use the CSS `rise-in` class.
  */
-export function SplitHeading({ text, as: Tag = "h2", className, immediate = false, delay = 0 }: SplitHeadingProps) {
+export function SplitHeading({ text, as: Tag = "h2", className, delay = 0 }: SplitHeadingProps) {
   const ref = useRef<HTMLElement>(null);
 
   useGSAP(
@@ -40,7 +40,7 @@ export function SplitHeading({ text, as: Tag = "h2", className, immediate = fals
                 delay,
                 ease: EASE_OUT,
                 stagger: 0.035,
-                scrollTrigger: immediate ? undefined : { trigger: el, start: "top 88%", once: true },
+                scrollTrigger: { trigger: el, start: "top 88%", once: true },
               }),
           });
         });

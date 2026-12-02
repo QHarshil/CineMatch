@@ -5,7 +5,9 @@ import type { Movie, SimilarTitle } from "@/types/movie";
  * Catalog reads that go straight to Supabase under RLS. Every page and route
  * calls these instead of building queries, so a schema change lands here.
  * Each function takes the client, so server and browser code share them.
- * Reads that fail return empty lists, and pages render their empty states.
+ * Failed reads throw. Client components catch and show their empty states;
+ * prerendered pages let the error through, so a build fails and an ISR
+ * revalidation keeps the last good page.
  */
 
 /** The columns of Movie. The embedding never leaves the database. */
@@ -13,6 +15,9 @@ export const MOVIE_FIELDS =
   "id,tmdb_id,media_type,title,overview,genres,release_year,poster_path,backdrop_path,vote_average,popularity,runtime,original_language";
 
 export type CatalogSort = "popular" | "top_rated" | "newest" | "a_z";
+
+/** Titles per Browse page, shared by the prerendered first page and Load more. */
+export const BROWSE_PAGE_SIZE = 30;
 
 const SORT_COLUMNS: Record<CatalogSort, { column: string; ascending: boolean }> = {
   popular: { column: "popularity", ascending: false },
@@ -26,9 +31,36 @@ export interface BecauseYouLikedSection {
   similarMovies: Movie[];
 }
 
-async function rows<T>(query: PromiseLike<{ data: unknown }>): Promise<T[]> {
-  const { data } = await query;
+async function rows<T>(query: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) throw new Error(`Catalog read failed: ${error.message}`);
   return (data ?? []) as T[];
+}
+
+/** One title by ID, or null when the catalog has no such title. */
+export async function movieById(db: SupabaseClient, id: string): Promise<Movie | null> {
+  const { data, error } = await db.from("movies").select(MOVIE_FIELDS).eq("id", id).maybeSingle();
+  if (error) throw new Error(`Catalog read failed: ${error.message}`);
+  return data as Movie | null;
+}
+
+// PostgREST caps each response, so IDs are read in pages until one comes back empty.
+const ID_PAGE_SIZE = 1000;
+
+/** Every title ID in the catalog, for prerendering one page per title. */
+export async function allTitleIds(db: SupabaseClient): Promise<string[]> {
+  const ids: string[] = [];
+  for (;;) {
+    const page = await rows<{ id: string }>(
+      db
+        .from("movies")
+        .select("id")
+        .order("id")
+        .range(ids.length, ids.length + ID_PAGE_SIZE - 1),
+    );
+    if (page.length === 0) return ids;
+    ids.push(...page.map((row) => row.id));
+  }
 }
 
 export function popularTitles(db: SupabaseClient, limit = 20): Promise<Movie[]> {
@@ -72,9 +104,9 @@ export function browseTitles(
   return rows(query);
 }
 
-export async function catalogGenres(db: SupabaseClient): Promise<string[]> {
-  const genreRows = await rows<{ genres: string[] | null }>(db.from("movies").select("genres"));
-  return [...new Set(genreRows.flatMap((r) => r.genres ?? []))].sort();
+/** Every genre in the catalog, distinct and sorted by the catalog_genres RPC. */
+export function catalogGenres(db: SupabaseClient): Promise<string[]> {
+  return rows(db.rpc("catalog_genres"));
 }
 
 /** Titles sharing any of the genres, best rated first. Drives the signed-out demo profiles. */
@@ -105,20 +137,46 @@ export function posterTitles(
 }
 
 /**
- * Nearest titles to one title by embedding, through the same match_movies
- * kNN search the recommender uses. The seed title itself is left out.
+ * Nearest titles to one title by embedding, ranked in the database by the
+ * similar_titles RPC. The seed itself is left out, and the embedding never
+ * reaches the client.
  */
+export function similarTitles(db: SupabaseClient, seedId: string, count: number): Promise<SimilarTitle[]> {
+  return rows(db.rpc("similar_titles", { seed_id: seedId, match_count: count }));
+}
+
+/** The seed's title with its nearest titles, for the How It Works demo. */
 export async function nearestTitles(
   db: SupabaseClient,
-  movieId: string,
+  seedId: string,
   count: number,
 ): Promise<{ seedTitle: string | null; neighbors: SimilarTitle[] }> {
-  const { data: seed } = await db.from("movies").select("title,embedding").eq("id", movieId).single();
-  if (!seed?.embedding) return { seedTitle: null, neighbors: [] };
-  const matches = await rows<SimilarTitle>(
-    db.rpc("match_movies", { query_embedding: seed.embedding, match_count: count + 1 }),
+  const [seed, neighbors] = await Promise.all([
+    db.from("movies").select("title").eq("id", seedId).maybeSingle(),
+    similarTitles(db, seedId, count),
+  ]);
+  if (seed.error) throw new Error(`Catalog read failed: ${seed.error.message}`);
+  return { seedTitle: (seed.data as { title: string } | null)?.title ?? null, neighbors };
+}
+
+/** Full rows for the nearest titles, most similar first, for movie cards. */
+export async function similarMovies(db: SupabaseClient, seedId: string, count: number): Promise<Movie[]> {
+  const ranked = await similarTitles(db, seedId, count);
+  if (ranked.length === 0) return [];
+  const byId = new Map(
+    (
+      await rows<Movie>(
+        db
+          .from("movies")
+          .select(MOVIE_FIELDS)
+          .in(
+            "id",
+            ranked.map((title) => title.id),
+          ),
+      )
+    ).map((movie) => [movie.id, movie]),
   );
-  return { seedTitle: seed.title as string, neighbors: matches.filter((m) => m.id !== movieId).slice(0, count) };
+  return ranked.flatMap((title) => byId.get(title.id) ?? []);
 }
 
 /**

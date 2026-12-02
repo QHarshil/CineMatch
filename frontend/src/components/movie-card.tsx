@@ -11,18 +11,30 @@ interface MovieCardProps {
   /** The poster's rendered width in the parent layout, as an img sizes value. */
   sizes: string;
   matchScore?: number;
+  /** In the first visible row, where the poster may be the LCP element. */
+  aboveFold?: boolean;
 }
 
-export function MovieCard({ movie, sizes, matchScore }: MovieCardProps) {
+export function MovieCard({ movie, sizes, matchScore, aboveFold = false }: MovieCardProps) {
   const posterUrl = movie.poster_path ? tmdbImage(movie.poster_path) : null;
 
   const primaryGenre = movie.genres[0] ?? null;
 
+  // Rows and grids render dozens of cards, and prefetching each would fetch
+  // movie pages nobody opens.
   return (
-    <Link href={`/movie/${movie.id}`} className="group flex flex-col">
+    <Link href={`/movie/${movie.id}`} prefetch={false} className="group flex flex-col">
       <div className="relative aspect-[2/3] w-full overflow-hidden border border-border bg-muted transition-colors duration-200 group-hover:border-primary">
         {posterUrl ? (
-          <Image src={posterUrl} alt={`${movie.title} poster`} fill sizes={sizes} className="object-cover" />
+          <Image
+            src={posterUrl}
+            alt={`${movie.title} poster`}
+            fill
+            sizes={sizes}
+            className="object-cover"
+            loading={aboveFold ? "eager" : "lazy"}
+            fetchPriority={aboveFold ? "high" : "auto"}
+          />
         ) : (
           <div className="flex h-full items-center justify-center text-xs text-muted-foreground">No poster</div>
         )}

@@ -2,16 +2,19 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { hasSessionCookie, loadSupabaseBrowserClient } from "@/lib/supabase-loader";
 
 interface AuthState {
   session: Session | null;
   user: User | null;
   loading: boolean;
-  /** Sends a magic link; `next` is the relative path to land on after sign-in. */
-  signInWithMagicLink: (email: string, next?: string) => Promise<void>;
+  /**
+   * Sends a magic link; `next` is the relative path to land on after sign-in.
+   * `captchaToken` is the Turnstile token Supabase Auth verifies.
+   */
+  signInWithMagicLink: (email: string, options?: { next?: string; captchaToken?: string }) => Promise<void>;
   /** Starts a guest session so visitors can try the assistant without an email. */
-  signInAsGuest: () => Promise<void>;
+  signInAsGuest: (captchaToken?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -20,45 +23,76 @@ const AuthContext = createContext<AuthState | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const supabase = createSupabaseBrowserClient();
+  // The Supabase client loads only for a visitor with a session cookie or one
+  // who starts signing in, so signed-out pages do not download it.
+  const [clientWanted, setClientWanted] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setLoading(false);
-    });
+    if (clientWanted) return;
+    // A sign-in in another tab sets the cookie; pick it up on return.
+    const connectIfSignedIn = () => {
+      if (hasSessionCookie()) setClientWanted(true);
+      else setLoading(false);
+    };
+    connectIfSignedIn();
+    window.addEventListener("focus", connectIfSignedIn);
+    return () => window.removeEventListener("focus", connectIfSignedIn);
+  }, [clientWanted]);
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-    });
+  useEffect(() => {
+    if (!clientWanted) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    loadSupabaseBrowserClient()
+      .then((supabase) => {
+        if (cancelled) return;
+        // The first event is INITIAL_SESSION, so this also restores the session.
+        const { data } = supabase.auth.onAuthStateChange((_event, s) => {
+          setSession(s);
+          setLoading(false);
+        });
+        unsubscribe = () => data.subscription.unsubscribe();
+      })
+      .catch(() => setLoading(false));
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [clientWanted]);
 
-    return () => subscription.unsubscribe();
-  }, [supabase]);
+  const connect = useCallback(() => {
+    setClientWanted(true);
+    return loadSupabaseBrowserClient();
+  }, []);
 
   const signInWithMagicLink = useCallback(
-    async (email: string, next?: string) => {
+    async (email: string, { next, captchaToken }: { next?: string; captchaToken?: string } = {}) => {
+      const supabase = await connect();
       const callback = new URL("/auth/callback", window.location.origin);
       if (next) callback.searchParams.set("next", next);
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { emailRedirectTo: callback.toString() },
+        options: { emailRedirectTo: callback.toString(), captchaToken },
       });
       if (error) throw error;
     },
-    [supabase],
+    [connect],
   );
 
-  const signInAsGuest = useCallback(async () => {
-    const { error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-  }, [supabase]);
+  const signInAsGuest = useCallback(
+    async (captchaToken?: string) => {
+      const supabase = await connect();
+      const { error } = await supabase.auth.signInAnonymously({ options: { captchaToken } });
+      if (error) throw error;
+    },
+    [connect],
+  );
 
   const signOut = useCallback(async () => {
+    const supabase = await connect();
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
-  }, [supabase]);
+  }, [connect]);
 
   return (
     <AuthContext.Provider

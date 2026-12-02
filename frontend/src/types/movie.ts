@@ -17,15 +17,9 @@ export interface Movie {
   original_language?: string;
 }
 
-/** A title returned by the match_movies kNN search, with its cosine similarity to the query. */
-export interface SimilarTitle extends Movie {
+/** A row of the similar_titles RPC: a neighbor of the seed title with its cosine similarity. */
+export interface SimilarTitle extends Pick<Movie, "id" | "title" | "genres" | "vote_average" | "poster_path"> {
   similarity: number;
-}
-
-/** GET /api/similar, the kNN demo on How It Works. */
-export interface SimilarTitlesResponse {
-  seed: string | null;
-  neighbors: Pick<SimilarTitle, "id" | "title" | "genres" | "vote_average" | "poster_path" | "similarity">[];
 }
 
 /** One GET /discover result. A null rank means that retriever did not return the title. */

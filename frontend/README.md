@@ -42,6 +42,7 @@ cp .env.local.example .env.local
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL (e.g. `https://xyz.supabase.co`) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase publishable anon key (RLS restricts what it can access) |
 | `NEXT_PUBLIC_API_URL` | Go backend URL (default `http://localhost:8080`) |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare Turnstile site key. When set, guest and magic-link sign-in fetch a token Supabase Auth verifies; unset in local dev skips the widget |
 
 Only `NEXT_PUBLIC_*` vars reach the browser. The Supabase service key, TMDB
 token, OpenAI key, and OMDb key all stay in the Go backend.
@@ -50,17 +51,22 @@ token, OpenAI key, and OMDb key all stay in the Go backend.
 
 | Route | Rendering | Description |
 |-------|-----------|-------------|
-| `/` | SSR + client | Landing: Vanta hero with a prompt that hands off to the assistant, a live `/discover` terminal, a scroll story of one agent run, measured eval results, and catalog rows |
-| `/assistant` | client | The grounded assistant: streamed tool steps, pick cards with a confidence meter and like/dislike, and a sticky agent trace with the audit run ID. Guest sign-in for visitors |
-| `/browse` | SSR + client | Genre chips, sort dropdown (popular/top-rated/newest/A-Z), 30-per-page pagination |
-| `/browse?q=term` | SSR + client | Natural-language results from `/discover` (hybrid retrieval), labeled with how they matched |
-| `/movie/[id]` | SSR | Detail: TMDB backdrop, poster, ratings, genres, overview, interaction buttons, similar titles |
-| `/for-you` | client | Personalized recommendations (auth required): "Top Picks" with the nearest liked title and ranker factors under each, "Because you liked X", and popular rows. Signed-out visitors get demo taste profiles |
-| `/how-it-works` | SSR + client | Technical deep-dive: pipeline diagram, live pgvector similarity demo, ranker eval, the AI layer with retrieval and agent eval tables, tech stack |
-| `/search?q=term` | redirect | Redirects to `/browse?q=term` |
-| `/login` | client | Supabase magic-link sign-in, 60-second resend cooldown |
-| `/auth/callback` | SSR | Exchanges the magic-link code for a session |
-| `/api/similar` | API route | Internal: pgvector neighbors for the how-it-works demo |
+| `/` | ISR (1 h) + client | Landing: Vanta hero with a prompt that hands off to the assistant, a live `/discover` terminal, a scroll story of one agent run, measured eval results, and catalog rows |
+| `/assistant` | static + client | The grounded assistant: streamed tool steps, pick cards with a confidence meter and like/dislike, and a sticky agent trace with the audit run ID. Guest sign-in for visitors, behind Turnstile when a site key is set |
+| `/browse` | ISR (1 h) + client | Genre chips, sort dropdown (popular/top-rated/newest/A-Z), 30-per-page pagination. The first page is prerendered |
+| `/browse?q=term` | client | Natural-language results from `/discover` (hybrid retrieval), labeled with how they matched |
+| `/movie/[id]` | SSG + ISR (1 d) | Detail: TMDB backdrop, poster, ratings, genres, overview, interaction buttons, similar titles. Every title is prerendered and an unknown ID gets the static 404, so titles added by the catalog refresh appear after the next deploy |
+| `/for-you` | static + client | Personalized recommendations (auth required): "Top Picks" with the nearest liked title and ranker factors under each, "Because you liked X", and popular rows. Signed-out visitors get demo taste profiles |
+| `/how-it-works` | ISR (1 h) + client | Technical deep-dive: pipeline diagram, live pgvector similarity demo, ranker eval, the AI layer with retrieval and agent eval tables, tech stack |
+| `/search?q=term` | redirect | `next.config.ts` redirects to `/browse?q=term` |
+| `/login` | static + client | Supabase magic-link sign-in, 60-second resend cooldown, Turnstile check when a site key is set |
+| `/auth/callback` | route handler | Exchanges the magic-link code for a session; the only route that runs per request |
+
+Prerendered pages read the catalog through a cookie-free Supabase client
+(`src/lib/supabase-public.ts`) and never call the Go API at build or render
+time. Calls to the API run in the browser. The browser Supabase client loads
+only for visitors with a session cookie or who start signing in
+(`src/lib/supabase-loader.ts`).
 
 Movie cards and the detail page show a Film/TV badge from each title's
 `media_type`.
@@ -76,7 +82,9 @@ of shadcn/ui (Base UI) primitives and Lucide icons.
 
 All motion lives in `src/components/motion/` and runs only under
 `(prefers-reduced-motion: no-preference)`. Markup renders complete first, so
-content reads the same with JavaScript off.
+content reads the same with JavaScript off. Lenis and GSAP load with the
+landing page only. Above-the-fold headlines use the CSS `rise-in` entrance,
+which animates only their offset, so the text counts toward LCP at first paint.
 
 - **Lenis** (`smooth-scroll.tsx`) smooths page scroll on GSAP's ticker, so
   ScrollTrigger reads the position Lenis renders. Nested scroll areas opt out

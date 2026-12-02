@@ -60,7 +60,7 @@ export default function ForYouPage() {
     fetchedRef.current = true;
     Promise.all([
       fetchRecommendations(session.access_token).catch(() => null),
-      popularTitles(supabase.current),
+      popularTitles(supabase.current).catch(() => [] as Movie[]),
       fetchBecauseYouLiked(supabase.current, session.user.id).catch(() => [] as BecauseYouLikedSection[]),
     ])
       .then(([recResult, popularResult, likedSections]) => {
@@ -80,9 +80,11 @@ export default function ForYouPage() {
   useEffect(() => {
     if (session || authLoading) return;
     let cancelled = false;
-    posterTitles(supabase.current, 12).then((titles) => {
-      if (!cancelled) setBackdropMovies(titles);
-    });
+    posterTitles(supabase.current, 12)
+      .then((titles) => {
+        if (!cancelled) setBackdropMovies(titles);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

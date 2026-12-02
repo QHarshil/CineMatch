@@ -8,7 +8,8 @@ import type {
 } from "@/types/movie";
 import { authHeaders } from "./assistant-stream";
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+/** The only API origin; every request and the CSP connect-src derive from it. A trailing slash is dropped so paths join cleanly. */
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
 
 /** Thrown when the API returns 429 Too Many Requests. */
 export class RateLimitError extends Error {
@@ -40,10 +41,6 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const text = await res.text();
   if (!text) return undefined as T;
   return JSON.parse(text) as T;
-}
-
-export function fetchMovieById(id: string): Promise<Movie> {
-  return apiFetch<Movie>(`/movies/${id}`);
 }
 
 /** Aggregate IMDb / Rotten Tomatoes scores from OMDb (via the Go backend). Either may be null. */

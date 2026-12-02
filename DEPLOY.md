@@ -11,9 +11,9 @@ Vercel (frontend)  ->  Cloud Run: cinematch-backend (Go)  ->  Cloud Run: cinemat
                                        +-> Supabase (Postgres + pgvector)
 ```
 
-The ranker is stateless and holds no secrets or data access: it takes candidate
-movies plus user features and returns scores. Deploying it with public ingress
-is acceptable for this project. To lock it down later, see "Hardening" below.
+The browser reaches the backend through the edge Worker (`edge/`). Both Cloud
+Run services are IAM-only, so a request that skips the Worker is rejected
+before a container starts and is never billed.
 
 ## Prerequisites
 
@@ -36,18 +36,23 @@ From the repo root:
 bash deploy/cloudrun-ranker.sh
 ```
 
-Cloud Run builds `ranker/Dockerfile` from source with 512 MiB, at most 2
-instances, a 30-second timeout, and `APP_ENV=production`. The trained model
-ships in `ranker/model/lambdamart-v1.txt`, so the container needs no extra
-config.
+Cloud Run builds `ranker/Dockerfile` from source with 512 MiB, one instance,
+a 30-second timeout, and `APP_ENV=production`. The trained model ships in
+`ranker/model/lambdamart-v1.txt`, so the container needs no extra config.
+
+The ranker is IAM-only. It runs as `cinematch-ranker@`, and only
+`cinematch-backend@` may invoke it (`deploy/service-accounts.sh` creates the
+accounts; none has a project role). A direct request gets 403 before a
+container starts. The script fails if the service still allows `allUsers`.
 
 Copy the service URL it prints (looks like
 `https://cinematch-ranker-XXXXXXXX-uc.a.run.app`). That is `RANKER_URL` below.
 
-Verify:
+Verify with your own identity, since project owners may invoke it:
 
 ```bash
-curl https://cinematch-ranker-XXXXXXXX-uc.a.run.app/health
+curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  https://cinematch-ranker-XXXXXXXX-uc.a.run.app/health
 # {"status":"ok","service":"cinematch-ranker"}
 ```
 
@@ -73,12 +78,21 @@ ALLOWED_ORIGINS=https://cinematch.harshilc.com bash deploy/cloudrun-backend.sh
 `LLM_*` in `.env` points at a local Ollama for development, so production reads
 the separate `DEPLOY_LLM_*` keys.
 
-Verify it reaches Supabase:
+The backend is IAM-only too. It runs as `cinematch-backend@`, and only the
+edge Worker's account, `cinematch-edge@`, may invoke it. It reads the client
+IP from the Worker's `X-Client-IP` header (`CLIENT_IP_HEADER`) and calls the
+ranker with an ID token from the metadata server (`RANKER_AUTH=id_token`).
+
+Verify:
 
 ```bash
-curl https://cinematch-backend-XXXXXXXX-uc.a.run.app/health
-# status "ok", database "ok", plus movie_count / user_count / interaction_count
+curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  https://cinematch-backend-XXXXXXXX-uc.a.run.app/health
+# {"status":"ok","version":"0.1.0","uptime_seconds":...}
 ```
+
+`/health` is liveness only. It makes no database calls; check Supabase from
+its dashboard.
 
 ### Choosing a free model provider
 
@@ -114,6 +128,17 @@ The frontend calls `/discover` and `/assistant`, so deploy the backend (and
 apply migrations `0004` through `0011`) before the frontend build that uses
 them goes live.
 
+Moving a public deployment behind the Worker:
+
+1. `bash deploy/service-accounts.sh`, then deploy the Worker (`edge/README.md`).
+   It can call the backend while the backend is still public.
+2. Point the frontend at the Worker (step 3) and redeploy it.
+3. `bash deploy/cloudrun-ranker.sh`. Until step 4, recommendations fall back to
+   similarity order, because the old backend sends no ID token.
+4. Run `deploy/cloudrun-backend.sh` right away. Between steps 2 and 4 every
+   request reaches the backend from Cloudflare's addresses, so users share
+   rate-limit buckets.
+
 ## 3. Point the frontend at the new backend
 
 In the Vercel project settings, set the environment variable and redeploy
@@ -122,12 +147,12 @@ In the Vercel project settings, set the environment variable and redeploy
 ```bash
 # from the frontend/ directory, or set it in the Vercel dashboard
 vercel env add NEXT_PUBLIC_API_URL production
-# value: https://cinematch-backend-XXXXXXXX-uc.a.run.app
+# value: the Worker URL, https://cinematch-edge.<account>.workers.dev
 vercel --prod
 ```
 
 `next.config.ts` reads `NEXT_PUBLIC_API_URL` into the CSP `connect-src`, so the
-browser is allowed to call the backend once this is set and rebuilt.
+browser is allowed to call the Worker once this is set and rebuilt.
 
 ## 4. End-to-end check
 
@@ -141,7 +166,8 @@ browser is allowed to call the backend once this is set and rebuilt.
 Cloud Run scales to zero, so the first request after an idle period pays a one
 to three second cold start. Because the free tier is request-based, a cheap way
 to avoid that during the day is a free uptime monitor (UptimeRobot,
-cron-job.org) pinging `/health` on both services every 10 minutes. Do not set
+cron-job.org) pinging the backend's `/health` through the Worker every 10
+minutes. The ranker is private, so it warms on the first recommendation. Do not set
 `--min-instances 1`: a pinned warm instance is billed and would leave the free
 tier.
 
@@ -156,16 +182,15 @@ above include the guardrails that bound spend:
 - `--min-instances 0` means no charge while idle.
 - Request timeouts (30 s for the ranker, 120 s for the backend so assistant
   streams can finish) stop a single slow request from accruing minutes of CPU.
-- The Go API already rate-limits (60 req/min per IP, tighter per endpoint), so
-  abusive traffic is answered with cheap 429s.
+- The Worker rate-limits per IP before a request reaches Cloud Run, and the Go
+  API limits again (60 req/min per IP, tighter per endpoint).
 
 These caps bound cost in real time. The backstop that guarantees a hard ceiling
 is a budget that disables billing when breached. Run all of this against the
 dedicated CineMatch project.
 
-After enabling the APIs in step 1, `deploy/cloudrun-killswitch.sh` runs steps
-2 to 5 (and prints Console instructions for the budget if the CLI form is
-unavailable). The manual steps follow for reference.
+After enabling the APIs in step 1, run `deploy/cloudrun-killswitch.sh`. It
+prints Console instructions for the budget if the CLI form is unavailable.
 
 ### 1. Enable the APIs the kill switch needs
 
@@ -176,60 +201,26 @@ gcloud services enable \
   cloudbuild.googleapis.com artifactregistry.googleapis.com
 ```
 
-### 2. Create the Pub/Sub topic the budget publishes to
+### 2. What the script sets up
+
+- A Pub/Sub topic, `cinematch-billing-alerts`, that the budget publishes to.
+- A dedicated account, `cinematch-killswitch@`, holding
+  `roles/billing.projectManager` on the project. Nothing else runs as it.
+- The function in `deploy/billing-killswitch/`, running as that account, with
+  `COST_CEILING` (default 0.01 in the billing account's currency). It detaches
+  billing when the reported cost exceeds the ceiling.
+- `run.invoker` on the function for that account. The trigger delivers alerts
+  as it, and without the grant every alert is rejected with 403.
+- A budget in the billing account's currency with thresholds at 1% and 100%,
+  so the first cent of spend fires an alert.
+
+Check it end to end without detaching billing:
 
 ```bash
-gcloud pubsub topics create cinematch-billing-alerts
+gcloud pubsub topics publish cinematch-billing-alerts --message '{"costAmount":0,"budgetAmount":1}'
+gcloud functions logs read cinematch-billing-killswitch --gen2 --region us-central1 --limit 5
+# cost 0 within ceiling 0.01; no action
 ```
-
-### 3. Create the budget, wired to that topic
-
-```bash
-gcloud billing budgets create \
-  --billing-account YOUR_BILLING_ACCOUNT_ID \
-  --display-name cinematch \
-  --budget-amount 5USD \
-  --filter-projects projects/YOUR_PROJECT_ID \
-  --threshold-rule percent=0.9 \
-  --threshold-rule percent=1.0 \
-  --all-updates-rule-pubsub-topic projects/YOUR_PROJECT_ID/topics/cinematch-billing-alerts
-```
-
-If `gcloud billing budgets` is unavailable, create the budget in the Console
-under Billing > Budgets & alerts and connect the same Pub/Sub topic there.
-
-### 4. Deploy the kill-switch function
-
-The source lives in `deploy/billing-killswitch/`.
-
-```bash
-gcloud functions deploy cinematch-billing-killswitch \
-  --gen2 \
-  --runtime python312 \
-  --region us-central1 \
-  --source deploy/billing-killswitch \
-  --entry-point stop_billing \
-  --trigger-topic cinematch-billing-alerts \
-  --set-env-vars GCP_PROJECT_ID=YOUR_PROJECT_ID \
-  --no-allow-unauthenticated
-```
-
-### 5. Let the function disable billing
-
-Grant the function's runtime service account permission to detach billing from
-the project:
-
-```bash
-RUNTIME_SA=$(gcloud functions describe cinematch-billing-killswitch \
-  --gen2 --region us-central1 --format 'value(serviceConfig.serviceAccountEmail)')
-
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID \
-  --member "serviceAccount:${RUNTIME_SA}" \
-  --role roles/billing.projectManager
-```
-
-If the function logs a permission error when it fires, also grant that service
-account `roles/billing.admin` on the billing account.
 
 ### Notes
 
@@ -247,22 +238,6 @@ account `roles/billing.admin` on the billing account.
   ```
 
   Check the function logs, then relink billing if it disabled the project.
-
-## Hardening (optional)
-
-Make the ranker private and let only the backend call it:
-
-```bash
-gcloud run services update cinematch-ranker --region us-central1 --no-allow-unauthenticated
-gcloud run services add-iam-policy-binding cinematch-ranker \
-  --region us-central1 \
-  --member "serviceAccount:BACKEND_SERVICE_ACCOUNT" \
-  --role roles/run.invoker
-```
-
-The backend would then need to send a Google-signed identity token with each
-ranker request (`backend/ranker/client.go`). It does not today, so the ranker
-stays public and only re-scores the candidates it is sent.
 
 ## No-card alternative: Render
 

@@ -4,10 +4,16 @@
 # never part of the build. Run from the repo root, after the ranker is
 # deployed, passing your deployed frontend origin:
 #   ALLOWED_ORIGINS=https://your-app.vercel.app bash deploy/cloudrun-backend.sh
+# The backend is IAM-only: only the edge Worker's service account may call
+# it, and the Worker sets X-Client-IP. Point the frontend at the Worker
+# before running this, or the live site loses the API.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGION="${REGION:-us-central1}"
+# shellcheck source=deploy/service-accounts.sh
+source "$REPO_ROOT/deploy/service-accounts.sh"
+ensure_service_accounts
 
 ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-}"
 if [[ -z "$ALLOWED_ORIGINS" ]]; then
@@ -65,6 +71,9 @@ add_env RANKER_URL "$RANKER_URL"
 add_env ALLOWED_ORIGINS "$ALLOWED_ORIGINS"
 add_env RATE_LIMIT_RPM 60
 add_env TRUSTED_PROXY_HOPS 1
+# Safe only because the service is IAM-only and the Worker overwrites it.
+add_env CLIENT_IP_HEADER X-Client-IP
+add_env RANKER_AUTH id_token
 # Optional keys are written only when set, so each feature stays off otherwise.
 add_optional() {
   if [[ -n "$2" ]]; then
@@ -89,10 +98,15 @@ add_optional RANKER_MODEL "$(get RANKER_MODEL)"
 gcloud run deploy cinematch-backend \
   --source "$REPO_ROOT/backend" \
   --region "$REGION" \
-  --allow-unauthenticated \
+  --no-allow-unauthenticated \
+  --service-account "$BACKEND_SA" \
   --memory 256Mi \
   --cpu 1 \
   --min-instances 0 \
   --max-instances 1 \
   --timeout 120 \
   --env-vars-file "$ENV_FILE"
+
+gcloud run services add-iam-policy-binding cinematch-backend --region "$REGION" \
+  --member "serviceAccount:$EDGE_SA" --role roles/run.invoker >/dev/null
+assert_private cinematch-backend "$REGION"

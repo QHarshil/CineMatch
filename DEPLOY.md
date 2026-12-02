@@ -150,9 +150,9 @@ tier.
 Cloud Run bills pay-as-you-go with no built-in hard cap, so the deploy commands
 above include the guardrails that bound spend:
 
-- `--max-instances` (2 for the ranker, 3 for the backend) caps how many
-  containers can run at once. This is the main cost ceiling: past it, a traffic
-  flood gets 429/503 responses and no new containers start.
+- `--max-instances 1` keeps the backend and the ranker to one container each.
+  This is the main cost ceiling: past it, a traffic flood gets 429/503
+  responses and no new containers start.
 - `--min-instances 0` means no charge while idle.
 - Request timeouts (30 s for the ranker, 120 s for the backend so assistant
   streams can finish) stop a single slow request from accruing minutes of CPU.

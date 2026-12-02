@@ -50,23 +50,11 @@ go test ./...
 
 **GET /health**
 
-Returns service status and database row counts for free-tier monitoring.
+Liveness only. It makes no database calls and returns no row counts, so probes and floods cannot load Supabase.
 
 ```json
-{
-  "status": "ok",
-  "version": "0.1.0",
-  "uptime_seconds": 3421.5,
-  "database": "ok",
-  "stats": {
-    "movie_count": 1510,
-    "user_count": 12,
-    "interaction_count": 847
-  }
-}
+{ "status": "ok", "version": "0.1.0", "uptime_seconds": 3421.5 }
 ```
-
-`stats` is omitted when the database is unreachable.
 
 **GET /movies?limit=20&offset=0**
 
@@ -95,7 +83,7 @@ Single movie by UUID. Returns 404 if not found.
 
 **GET /movies/{id}/ratings**
 
-Aggregate IMDb and Rotten Tomatoes scores from OMDb, looked up by title, year, and type, then cached in memory (24h TTL). Either score may be `null` when OMDb has no value for it; the body is empty (both `null`) when `OMDB_API_KEY` is unset or OMDb is unreachable, so the detail page degrades gracefully.
+Aggregate IMDb and Rotten Tomatoes scores from OMDb, looked up by title, year, and type, then cached in memory (24h TTL; failed lookups for 15 minutes). Calls use https, since the key travels in the query string. After a 401 (bad key or daily limit reached) the client stops calling OMDb for an hour. Either score may be `null` when OMDb has no value for it; the body is empty (both `null`) when `OMDB_API_KEY` is unset or OMDb is unreachable, so the detail page degrades gracefully.
 
 ```json
 { "imdb_rating": 8.4, "rt_rating": 87 }
@@ -253,15 +241,15 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 
 1. `RequestID` - assigns a unique ID for log correlation
 2. `ClientIP` - takes the client IP from the last `TRUSTED_PROXY_HOPS` entry of `X-Forwarded-For`, the one Cloud Run appends. chi's `RealIP` trusted the first entry, which clients can forge to pick their own rate-limit key
-3. `StructuredLogger` - JSON log per request: method, path, status, latency_ms, bytes, request_id, remote_addr
-4. `Recoverer` - catches panics so one bad request doesn't crash the server
-5. `CORSHandler` - reads `ALLOWED_ORIGINS`, allows GET/POST/PUT/DELETE/OPTIONS
-6. `RateLimiter` - global 60 req/min per IP
+3. `CORSHandler` - reads `ALLOWED_ORIGINS`, allows GET/POST/PUT/DELETE/OPTIONS
+4. `RateLimiter` - global 60 req/min per IP
+5. `StructuredLogger` - JSON log per request: method, path, status, latency_ms, bytes, request_id, remote_addr
+6. `Recoverer` - catches panics so one bad request doesn't crash the server
 7. `SecurityHeaders` - X-Content-Type-Options nosniff, X-Frame-Options DENY, Cache-Control no-store
 8. `RequireJSONContentType` - rejects POST/PUT/PATCH without `application/json` (415)
 9. `MaxBodySize` - rejects request bodies over 10KB (413)
 
-RequestID and ClientIP come first so the logger and rate limiter see the request ID and the real client IP.
+RequestID and ClientIP come first so the rate limiter and logger see the request ID and the real client IP. CORS runs before the limiter so a browser can read the 429. The limiter runs before the logger, so a flood of rejected requests writes no log lines. Recoverer sits inside the logger so a panic is logged as a 500.
 
 **Two-stage pipeline wiring.** The taste vector never leaves Supabase. Each like or watch calls `refresh_user_embedding`, which rebuilds the vector in SQL, and `/recommend` calls `match_movies_for_user` (50 unseen candidates near the stored vector) while it loads the ranker's user features. No rows means cold start, so the handler serves popular titles from the in-memory cache and skips the pipeline. Otherwise it POSTs the candidates to the Python ranker while it looks up the nearest liked title for each one. If the ranker is down, candidates come back in similarity order. The frontend doesn't need to know about the failure.
 

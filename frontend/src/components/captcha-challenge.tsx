@@ -1,6 +1,7 @@
 "use client";
 
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { loadTurnstile, turnstileSiteKey, type TurnstileApi } from "@/lib/turnstile";
 import { cn } from "@/lib/utils";
 
@@ -9,11 +10,18 @@ export interface CaptchaHandle {
   getToken(): Promise<string | undefined>;
 }
 
-/** Thrown when Turnstile cannot vouch for the browser; the message is shown to the visitor. */
+/**
+ * Thrown when Turnstile cannot vouch for the browser; the message is shown to
+ * the visitor. It carries Cloudflare's error code when there is one, so a
+ * report like "code 110200" (hostname not allowed) points at the fix.
+ */
 export class CaptchaError extends Error {
-  constructor() {
-    super("Could not verify this browser. Please try again.");
+  readonly code?: string;
+
+  constructor(code?: string) {
+    super(`Could not verify this browser. Please try again.${code ? ` (code ${code})` : ""}`);
     this.name = "CaptchaError";
+    this.code = code;
   }
 }
 
@@ -40,7 +48,9 @@ export function CaptchaChallenge({ ref, action, className }: CaptchaChallengePro
     () => ({
       async getToken() {
         if (!siteKey) return undefined;
-        setVerifying(true);
+        // Commit now: Turnstile fails on a container that is still hidden,
+        // which happens when its script is already loaded.
+        flushSync(() => setVerifying(true));
         const widget: { api?: TurnstileApi; id?: string } = {};
         try {
           const api = await loadTurnstile();
@@ -53,8 +63,8 @@ export function CaptchaChallenge({ ref, action, className }: CaptchaChallengePro
               theme: "light",
               size: "flexible",
               callback: resolve,
-              "error-callback": () => reject(new CaptchaError()),
-              "timeout-callback": () => reject(new CaptchaError()),
+              "error-callback": (code) => reject(new CaptchaError(code)),
+              "timeout-callback": () => reject(new CaptchaError("timeout")),
             });
           });
         } catch (err) {

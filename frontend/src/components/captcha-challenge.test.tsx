@@ -11,7 +11,9 @@ const turnstileScript = () => document.querySelector<HTMLScriptElement>('script[
 
 function fakeTurnstile(answer: (options: TurnstileRenderOptions) => void) {
   return {
-    render: vi.fn<TurnstileApi["render"]>((_container, options) => {
+    render: vi.fn<TurnstileApi["render"]>((container, options) => {
+      // Turnstile cannot run in a hidden element, so the slot must be shown first.
+      if (container.closest(".hidden")) throw new Error("rendered into a hidden container");
       queueMicrotask(() => answer(options));
       return "widget-1";
     }),
@@ -69,9 +71,13 @@ describe("CaptchaChallenge", () => {
     const captcha = createRef<CaptchaHandle>();
     render(<CaptchaChallenge ref={captcha} action="guest" />);
 
+    let failure: unknown;
     await act(async () => {
-      await expect(captcha.current?.getToken()).rejects.toBeInstanceOf(CaptchaError);
+      failure = await captcha.current?.getToken().catch((err: unknown) => err);
     });
+    expect(failure).toBeInstanceOf(CaptchaError);
+    expect((failure as CaptchaError).code).toBe("600010");
+    expect((failure as CaptchaError).message).toBe("Could not verify this browser. Please try again. (code 600010)");
     expect(window.turnstile.remove).toHaveBeenCalledWith("widget-1");
   });
 });

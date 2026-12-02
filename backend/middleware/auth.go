@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"strings"
@@ -39,6 +40,10 @@ type jwksCache struct {
 	fetched   time.Time
 	attempted time.Time
 	jwksURL   string
+	// inflight is closed when the fetch in progress finishes. Requests that
+	// need keys meanwhile wait on it; without it they saw an empty key set and
+	// rejected valid tokens.
+	inflight chan struct{}
 }
 
 // tokenRules are the checks every access token must pass besides its
@@ -62,6 +67,13 @@ func RequireAuth(jwtSecret, jwksURL string) func(http.Handler) http.Handler {
 	var jwks *jwksCache
 	if jwksURL != "" {
 		jwks = &jwksCache{jwksURL: jwksURL}
+		// Fetch the keys now so the first signed-in request after a cold
+		// start does not wait for Supabase. A failure is retried on demand.
+		go func() {
+			if err := jwks.awaitRefresh(); err != nil {
+				slog.Warn("prefetching JWKS failed", "error", err)
+			}
+		}()
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -192,13 +204,10 @@ func (j *jwksCache) getKey(kid string) (*ecdsa.PublicKey, error) {
 		j.mu.RUnlock()
 		return key, nil
 	}
-	recent := time.Since(j.attempted) < time.Minute
 	j.mu.RUnlock()
 
-	if !recent {
-		if err := j.refresh(); err != nil {
-			return nil, fmt.Errorf("failed to fetch JWKS: %w", err)
-		}
+	if err := j.awaitRefresh(); err != nil {
+		return nil, fmt.Errorf("failed to fetch JWKS: %w", err)
 	}
 
 	j.mu.RLock()
@@ -210,10 +219,35 @@ func (j *jwksCache) getKey(kid string) (*ecdsa.PublicKey, error) {
 	return key, nil
 }
 
-func (j *jwksCache) refresh() error {
+// awaitRefresh waits for the fetch in progress, or starts one unless the last
+// attempt was under a minute ago. An unknown kid cannot make every request
+// refetch, and concurrent requests share one fetch.
+func (j *jwksCache) awaitRefresh() error {
 	j.mu.Lock()
+	if wait := j.inflight; wait != nil {
+		j.mu.Unlock()
+		<-wait
+		return nil
+	}
+	if time.Since(j.attempted) < time.Minute {
+		j.mu.Unlock()
+		return nil
+	}
+	done := make(chan struct{})
+	j.inflight = done
 	j.attempted = time.Now()
 	j.mu.Unlock()
+
+	err := j.fetch()
+
+	j.mu.Lock()
+	j.inflight = nil
+	j.mu.Unlock()
+	close(done)
+	return err
+}
+
+func (j *jwksCache) fetch() error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get(j.jwksURL)
 	if err != nil {

@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class CandidateMovie(BaseModel):
-    """A single Stage-1 retrieval result from the Go backend's match_movies RPC."""
+    """One Stage-1 candidate from the match_movies_for_user RPC."""
 
     movie_id: str
     title: str

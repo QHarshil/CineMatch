@@ -5,7 +5,7 @@ using either feature-linear-v1 (explicit weights) or lambdamart-v1 (learned
 LightGBM model). The Go backend selects the model via the `model` field in
 the RankRequest body.
 
-Only the Go backend calls it, with POST /rank after match_movies returns
+Only the Go backend calls it, with POST /rank after match_movies_for_user returns
 Stage-1 candidates. The service holds no data.
 """
 
@@ -56,7 +56,7 @@ app = FastAPI(
 def rank_candidates(request: RankRequest, http: Request) -> RankResponse:
     """Re-score and sort Stage-1 candidates using user preference features.
 
-    Called by the Go backend after the match_movies pgvector RPC returns
+    Called by the Go backend after the match_movies_for_user pgvector RPC returns
     the top-50 cosine-similarity candidates. Returns the top-N re-ranked results.
 
     Request body:

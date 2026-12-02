@@ -52,7 +52,7 @@ func (c *SupabaseClient) doGet(ctx context.Context, table string, params url.Val
 }
 
 // doPost performs an authenticated POST against the Supabase REST API.
-// path is relative to baseURL (e.g. "/rest/v1/interactions" or "/rest/v1/rpc/match_movies").
+// path is relative to baseURL (e.g. "/rest/v1/interactions" or "/rest/v1/rpc/match_movies_for_user").
 func (c *SupabaseClient) doPost(ctx context.Context, path string, payload, dest any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {

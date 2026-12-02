@@ -4,7 +4,9 @@ import { useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import { tmdbImage } from "@/lib/tmdb-image";
 import { Loader2, Search } from "lucide-react";
-import type { SimilarTitlesResponse } from "@/types/movie";
+import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { nearestTitles } from "@/lib/catalog";
+import type { SimilarTitle } from "@/types/movie";
 
 interface SeedMovie {
   id: string;
@@ -12,36 +14,32 @@ interface SeedMovie {
   poster_path: string;
 }
 
-type Neighbor = SimilarTitlesResponse["neighbors"][number];
+const NEIGHBOR_COUNT = 5;
 
 export function SimilarMoviesDemo({ seedMovies }: { seedMovies: SeedMovie[] }) {
   const [selectedId, setSelectedId] = useState("");
-  const [neighbors, setNeighbors] = useState<Neighbor[]>([]);
+  const [seedTitle, setSeedTitle] = useState<string | null>(null);
+  const [neighbors, setNeighbors] = useState<SimilarTitle[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  // Only the latest pick may update the panel when answers arrive out of order.
+  const latestRequest = useRef(0);
 
   const handleSelect = useCallback((movieId: string) => {
     setSelectedId(movieId);
     if (!movieId) return;
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+    const request = ++latestRequest.current;
     setLoading(true);
     setSearched(true);
 
-    fetch(`/api/similar?movieId=${movieId}`, { signal: controller.signal })
-      .then((res) => res.json() as Promise<Partial<SimilarTitlesResponse>>)
-      .then((data) => {
-        if (!controller.signal.aborted) setNeighbors(data.neighbors ?? []);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setNeighbors([]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+    nearestTitles(createSupabaseBrowserClient(), movieId, NEIGHBOR_COUNT)
+      .catch(() => ({ seedTitle: null, neighbors: [] }))
+      .then((nearest) => {
+        if (request !== latestRequest.current) return;
+        setSeedTitle(nearest.seedTitle);
+        setNeighbors(nearest.neighbors);
+        setLoading(false);
       });
   }, []);
 
@@ -82,12 +80,12 @@ export function SimilarMoviesDemo({ seedMovies }: { seedMovies: SeedMovie[] }) {
 
       {!loading && searched && neighbors.length > 0 && (
         <div className="space-y-6">
-          {selected && (
+          {seedTitle && (
             <div className="flex items-center gap-3 border-b border-border pb-4">
-              {selected.poster_path && (
+              {selected?.poster_path && (
                 <Image
                   src={tmdbImage(selected.poster_path)}
-                  alt={selected.title}
+                  alt={seedTitle}
                   width={36}
                   height={54}
                   className="border border-border object-cover"
@@ -95,7 +93,7 @@ export function SimilarMoviesDemo({ seedMovies }: { seedMovies: SeedMovie[] }) {
               )}
               <div>
                 <p className="eyebrow text-muted-foreground">Seed title</p>
-                <p className="font-heading text-lg font-semibold">{selected.title}</p>
+                <p className="font-heading text-lg font-semibold">{seedTitle}</p>
               </div>
             </div>
           )}

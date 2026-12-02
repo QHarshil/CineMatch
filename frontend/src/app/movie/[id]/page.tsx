@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Image from "next/image";
 import { readCatalog } from "@/lib/supabase-public";
-import { allTitleIds, movieById, nearestTitles } from "@/lib/catalog";
+import { allTitleIds, movieById, similarMovies } from "@/lib/catalog";
 import { InteractionButtons } from "./interaction-buttons";
 import { ScrollRow } from "@/components/scroll-row";
 import { MovieRatings } from "@/components/movie-ratings";
@@ -21,11 +21,7 @@ export async function generateStaticParams(): Promise<{ id: string }[]> {
 // A missing row of similar titles still leaves a useful page.
 async function fetchSimilarMovies(movie: Movie): Promise<Movie[]> {
   try {
-    const { neighbors } = await readCatalog((db) => nearestTitles(db, movie.id, 15), {
-      seedTitle: null,
-      neighbors: [],
-    });
-    return neighbors;
+    return await readCatalog((db) => similarMovies(db, movie.id, 15), []);
   } catch {
     return [];
   }
@@ -48,7 +44,7 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
 
   const backdropUrl = movie.backdrop_path ? tmdbImage(movie.backdrop_path) : null;
 
-  const similarMovies = await fetchSimilarMovies(movie);
+  const neighbors = await fetchSimilarMovies(movie);
 
   return (
     <div className="-mt-16">
@@ -134,9 +130,9 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
         <InteractionButtons movieId={movie.id} />
       </div>
 
-      {similarMovies.length > 0 && (
+      {neighbors.length > 0 && (
         <div className="mx-auto max-w-7xl px-4 py-10 lg:px-8">
-          <ScrollRow title="Similar Titles" movies={similarMovies} />
+          <ScrollRow title="Similar Titles" movies={neighbors} />
         </div>
       )}
     </div>

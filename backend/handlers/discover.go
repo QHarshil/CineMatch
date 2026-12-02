@@ -76,6 +76,9 @@ func DiscoverTitles(titles TitleSearch, cache PopularCache) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, "search failed")
 			return
 		}
+		if result.Degraded {
+			middleware.SkipPublicCache(w)
+		}
 		writeJSON(w, http.StatusOK, discoverResponse{Results: result.Hits, Retrieval: result.Retrieval})
 	}
 }

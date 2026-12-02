@@ -34,11 +34,12 @@ func TestServiceSearch(t *testing.T) {
 		storeErr      error
 		wantRetrieval string
 		wantVector    bool
+		wantDegraded  bool
 		wantErr       bool
 	}{
 		{name: "embeds the query for hybrid retrieval", embedder: &stubEmbedder{vec: vec}, wantRetrieval: RetrievalHybrid, wantVector: true},
 		{name: "no embedder runs keyword-only", wantRetrieval: RetrievalKeyword},
-		{name: "embedding failure degrades to keyword", embedder: &stubEmbedder{err: errors.New("budget spent")}, wantRetrieval: RetrievalKeyword},
+		{name: "embedding failure degrades to keyword", embedder: &stubEmbedder{err: errors.New("budget spent")}, wantRetrieval: RetrievalKeyword, wantDegraded: true},
 		{name: "canceled request stops", embedder: &stubEmbedder{err: context.Canceled}, wantErr: true},
 		{name: "database failure is returned", embedder: &stubEmbedder{vec: vec}, storeErr: errors.New("db down"), wantErr: true},
 	}
@@ -62,6 +63,9 @@ func TestServiceSearch(t *testing.T) {
 			}
 			if result.Retrieval != tc.wantRetrieval {
 				t.Errorf("retrieval = %q, want %q", result.Retrieval, tc.wantRetrieval)
+			}
+			if result.Degraded != tc.wantDegraded {
+				t.Errorf("degraded = %v, want %v", result.Degraded, tc.wantDegraded)
 			}
 			if (store.gotEmbedding != nil) != tc.wantVector {
 				t.Errorf("embedding passed = %v, want %v", store.gotEmbedding != nil, tc.wantVector)

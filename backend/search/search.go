@@ -28,6 +28,10 @@ type Store interface {
 type Result struct {
 	Hits      []db.SearchHit
 	Retrieval string
+	// Degraded reports that the query vector was unavailable although an
+	// embedder is configured, so the hits are worse than usual and should not
+	// be cached.
+	Degraded bool
 }
 
 // Service combines query embedding with hybrid retrieval.
@@ -45,7 +49,7 @@ func NewService(store Store, embedder embed.Embedder) *Service {
 // and the search continues keyword-only; database failures are returned.
 func (s *Service) Search(ctx context.Context, q string, limit int, f db.SearchFilters) (Result, error) {
 	var vec []float32
-	retrieval := RetrievalKeyword
+	retrieval, degraded := RetrievalKeyword, false
 	if s.embedder != nil {
 		v, err := s.embedder.Embed(ctx, q)
 		switch {
@@ -54,6 +58,7 @@ func (s *Service) Search(ctx context.Context, q string, limit int, f db.SearchFi
 		case errors.Is(err, context.Canceled):
 			return Result{}, err
 		default:
+			degraded = true
 			slog.Warn("query embedding unavailable, using keyword search", "error", err)
 		}
 	}
@@ -64,5 +69,5 @@ func (s *Service) Search(ctx context.Context, q string, limit int, f db.SearchFi
 	if hits == nil {
 		hits = []db.SearchHit{}
 	}
-	return Result{Hits: hits, Retrieval: retrieval}, nil
+	return Result{Hits: hits, Retrieval: retrieval, Degraded: degraded}, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/handlers"
 	"github.com/harshilc/cinematch-backend/middleware"
+	"github.com/harshilc/cinematch-backend/search"
 )
 
 // Fallbacks served from the popular cache during a database outage must not
@@ -41,6 +42,36 @@ func TestCatalogFallbacksAreNotPubliclyCached(t *testing.T) {
 			}
 			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+		})
+	}
+}
+
+// A keyword-only result served while the embedder is failing must not be
+// cached by the edge, while a normal result is.
+func TestDiscoverCachesOnlyFullResults(t *testing.T) {
+	tests := []struct {
+		name   string
+		result search.Result
+		want   string
+	}{
+		{name: "hybrid result is public", result: search.Result{Retrieval: search.RetrievalHybrid}, want: "public, max-age=60, s-maxage=300"},
+		{name: "keyword-only by configuration is public", result: search.Result{Retrieval: search.RetrievalKeyword}, want: "public, max-age=60, s-maxage=300"},
+		{name: "degraded result is not cached", result: search.Result{Retrieval: search.RetrievalKeyword, Degraded: true}, want: "no-store"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := chi.NewRouter()
+			r.Use(middleware.SecurityHeaders())
+			r.With(middleware.PublicCache(time.Minute, 5*time.Minute)).
+				Get("/discover", handlers.DiscoverTitles(&stubTitleSearch{result: tc.result}, &stubCache{}))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/discover?q=slow+burn", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -21,6 +21,11 @@ import (
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/llm"
 	"github.com/harshilc/cinematch-backend/middleware"
+	"github.com/harshilc/cinematch-backend/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -32,6 +37,8 @@ const (
 	// extends its own deadline past the run timeout.
 	assistantWriteDeadline = 90 * time.Second
 	auditWriteTimeout      = 5 * time.Second
+	// assistantAgentName is gen_ai.agent.name on the run span.
+	assistantAgentName = "cinematch-assistant"
 )
 
 // AssistantRunner runs the agent. Implemented by assistant.Agent.
@@ -114,6 +121,8 @@ type DoneData struct {
 	Usage          llm.Usage `json:"usage"`
 	LatencyMS      int       `json:"latency_ms"`
 	RemainingToday int       `json:"remaining_today"`
+	// TraceID links the run to its trace when tracing is on.
+	TraceID string `json:"trace_id,omitempty"`
 }
 
 // RunAssistant handles POST /assistant and streams the run as server-sent
@@ -197,6 +206,17 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 
 		ctx, cancel := context.WithTimeout(r.Context(), assistantRunTimeout)
 		defer cancel()
+		// Only reserved runs are traced, so the daily caps bound span volume.
+		ctx, span := telemetry.Tracer().Start(ctx, telemetry.OperationInvokeAgent+" "+assistantAgentName,
+			trace.WithSpanKind(trace.SpanKindInternal),
+			trace.WithAttributes(
+				telemetry.OperationName.String(telemetry.OperationInvokeAgent),
+				telemetry.AgentName.String(assistantAgentName),
+				telemetry.RequestModel.String(runner.ModelName()),
+				attribute.String("cinematch.run_id", runID),
+				attribute.String("cinematch.prompt_version", assistant.PromptVersion),
+				attribute.Bool("cinematch.model_allowed", reservation.ModelAllowed),
+			))
 		started := time.Now()
 		outcome := runner.Run(ctx, assistant.Request{
 			UserID:        userID,
@@ -204,6 +224,11 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			ModelDisabled: !reservation.ModelAllowed,
 		}, emit)
 		latency := int(time.Since(started).Milliseconds())
+		endRunSpan(span, outcome)
+		traceID := ""
+		if sc := span.SpanContext(); sc.HasTraceID() {
+			traceID = sc.TraceID().String()
+		}
 
 		// The reservation already counts this run; a failed update only loses
 		// the outcome. Write it even if the client disconnected mid-stream.
@@ -220,6 +245,7 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			Usage:          outcome.Usage,
 			LatencyMS:      latency,
 			RemainingToday: remainingRuns(dailyRuns, usage, limits) - 1,
+			TraceID:        traceID,
 		}})
 		slog.Info("assistant run",
 			"run_id", runID,
@@ -233,8 +259,34 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			"input_tokens", outcome.Usage.InputTokens,
 			"output_tokens", outcome.Usage.OutputTokens,
 			"latency_ms", latency,
+			"trace_id", traceID,
 		)
+
+		// The client already has done. Flushing before the handler returns
+		// keeps CPU allocated for the export on Cloud Run.
+		flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(r.Context()), telemetry.FlushTimeout)
+		telemetry.Flush(flushCtx)
+		cancelFlush()
 	}
+}
+
+// endRunSpan records the run's outcome as counts and a status, then ends the
+// span. Picks, reply text, and the user ID stay out of telemetry.
+func endRunSpan(span trace.Span, out assistant.Outcome) {
+	span.SetAttributes(
+		attribute.String("cinematch.status", out.Status),
+		telemetry.UsageInputTokens.Int(out.Usage.InputTokens),
+		telemetry.UsageOutputTokens.Int(out.Usage.OutputTokens),
+		attribute.Int("cinematch.tool_calls", len(out.Steps)),
+		attribute.Int("cinematch.picks", len(out.Picks)),
+		attribute.Int("cinematch.ungrounded_dropped", out.UngroundedDropped),
+		attribute.Bool("cinematch.output_blocked", out.OutputBlocked),
+	)
+	if out.Status == assistant.StatusError {
+		span.SetAttributes(semconv.ErrorTypeKey.String("run_error"))
+		span.SetStatus(codes.Error, "run_error")
+	}
+	span.End()
 }
 
 type assistantUsageResponse struct {

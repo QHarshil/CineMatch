@@ -188,5 +188,7 @@ func Flush(ctx context.Context) {
 	}
 }
 
-// FlushTimeout bounds Flush at the end of a run.
-const FlushTimeout = 3 * time.Second
+// FlushTimeout bounds Flush at the end of a run. The flush keeps the request
+// open, and Cloud Run bills that time outside the assistant's time budget, so
+// a slow export is dropped instead of waited for.
+const FlushTimeout = time.Second

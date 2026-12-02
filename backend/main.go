@@ -22,6 +22,7 @@ import (
 	"github.com/harshilc/cinematch-backend/omdb"
 	"github.com/harshilc/cinematch-backend/ranker"
 	"github.com/harshilc/cinematch-backend/search"
+	"github.com/harshilc/cinematch-backend/telemetry"
 	"github.com/joho/godotenv"
 )
 
@@ -38,6 +39,18 @@ func main() {
 	// background work and starts draining in-flight requests.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Tracing is off unless TRACE_EXPORTER is set. It runs before the LLM
+	// client is built, which creates its metric instruments.
+	shutdownTelemetry, err := telemetry.Setup(ctx, telemetry.Config{
+		Exporter:    os.Getenv("TRACE_EXPORTER"),
+		ServiceName: "cinematch-backend",
+		GCPProject:  os.Getenv("GOOGLE_CLOUD_PROJECT"),
+	})
+	if err != nil {
+		slog.Error("telemetry setup failed", "error", err)
+		os.Exit(1)
+	}
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
@@ -194,6 +207,9 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "error", err)
 		os.Exit(1)
+	}
+	if err := shutdownTelemetry(shutdownCtx); err != nil {
+		slog.Warn("telemetry shutdown failed", "error", err)
 	}
 	slog.Info("server stopped cleanly")
 }

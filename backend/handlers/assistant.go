@@ -456,7 +456,7 @@ func runResult(out assistant.Outcome, latencyMS int) db.AssistantRunResult {
 	for i, p := range out.Picks {
 		pickIDs[i] = p.Movie.ID
 	}
-	return db.AssistantRunResult{
+	result := db.AssistantRunResult{
 		Status:            out.Status,
 		Model:             out.Model,
 		Steps:             steps,
@@ -467,6 +467,11 @@ func runResult(out assistant.Outcome, latencyMS int) db.AssistantRunResult {
 		OutputTokens:      out.Usage.OutputTokens,
 		LatencyMS:         latencyMS,
 	}
+	if p := out.Policy; p != nil {
+		result.PolicyVersion, result.PolicyAction = p.Version, p.Action
+		result.PolicyPropensity, result.PolicyFeatures = p.Propensity, p.Features
+	}
+	return result
 }
 
 // writeSSE writes one server-sent event. JSON has no raw newlines, so the

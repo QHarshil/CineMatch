@@ -421,3 +421,24 @@ func TestRunAssistantPassesTheConversation(t *testing.T) {
 		t.Fatalf("a non-UUID conversation got %d", rec.Code)
 	}
 }
+
+// The clarify decision reaches the audit row with numbers only, and runs the
+// policy skipped write no policy columns.
+func TestRunAssistantRecordsTheClarifyDecision(t *testing.T) {
+	decision := &assistant.PolicyDecision{Version: "clarify-v0", Action: assistant.ActionAsk, Propensity: 0.14,
+		Features: map[string]float64{"bias": 1, "top_gain": 0.75}}
+	runner := &stubRunner{model: "m", outcome: assistant.Outcome{Status: assistant.StatusPicks, Policy: decision}}
+	store := &stubAssistantStore{}
+	rec := postAssistant(t, runner, store, `{"messages":[{"role":"user","content":"hi"}]}`, true)
+
+	row := store.finished[doneEvent(t, rec.Body.String()).RunID]
+	if row.PolicyVersion != "clarify-v0" || row.PolicyAction != assistant.ActionAsk || row.PolicyPropensity != 0.14 || row.PolicyFeatures["top_gain"] != 0.75 {
+		t.Fatalf("audit row %+v", row)
+	}
+
+	store = &stubAssistantStore{}
+	rec = postAssistant(t, &stubRunner{model: "m", outcome: assistant.Outcome{Status: assistant.StatusPicks}}, store, `{"messages":[{"role":"user","content":"hi"}]}`, true)
+	if row := store.finished[doneEvent(t, rec.Body.String()).RunID]; row.PolicyAction != "" || row.PolicyFeatures != nil {
+		t.Fatalf("a run without a decision wrote %+v", row)
+	}
+}

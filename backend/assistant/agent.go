@@ -99,17 +99,26 @@ type Agent struct {
 	titles  TitleStore
 	recs    Recommender
 	prefs   PreferenceStore // nil disables preferences
+	clarify ClarifyMode
+	policy  clarifyPolicy
 	now     func() time.Time
 }
 
 // New returns an agent. A nil model serves search results without the LLM.
 func New(model ChatModel, catalog Catalog, titles TitleStore, recs Recommender) *Agent {
-	return &Agent{model: model, catalog: catalog, titles: titles, recs: recs, now: time.Now}
+	return &Agent{model: model, catalog: catalog, titles: titles, recs: recs, policy: defaultClarifyPolicy, now: time.Now}
 }
 
 // WithPreferences lets runs read and save the person's preference facets.
 func (a *Agent) WithPreferences(store PreferenceStore) *Agent {
 	a.prefs = store
+	return a
+}
+
+// WithClarifyPolicy sets whether the clarify policy is off, logged only
+// (shadow), or acted on.
+func (a *Agent) WithClarifyPolicy(mode ClarifyMode) *Agent {
+	a.clarify = mode
 	return a
 }
 
@@ -156,7 +165,7 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 
 	run.emit(Event{EventStart, StartData{Model: a.ModelName(), PromptVersion: PromptVersion}})
 	messages := a.conversation(req.Turns, run.snapshot())
-	nudged, searchNudged := false, false
+	nudged, searchNudged, clarifyChecked := false, false, false
 	lastInput := 0
 
 	for call := 0; call < maxModelCalls; call++ {
@@ -236,6 +245,13 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 			}
 			result := run.execute(ctx, tc)
 			messages = append(messages, toolMessage(tc.ID, result.content))
+		}
+		// The clarify policy runs once, after the first round that searched.
+		if !clarifyChecked && run.searched() {
+			clarifyChecked = true
+			if d := run.decideClarify(ctx); d != nil && d.Executed {
+				return run.finishClarify(d)
+			}
 		}
 	}
 

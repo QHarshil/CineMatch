@@ -32,6 +32,7 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `LLM_MODEL` | no | - (e.g. `qwen3:8b` on Ollama) |
 | `LLM_API_KEY` | no | - (empty for local Ollama) |
 | `LLM_REASONING_EFFORT` | no | - (`none` turns off thinking on reasoning models; omit for providers that reject the field) |
+| `ASSISTANT_CLARIFY_POLICY` | no | `off` (default), `shadow` (log the clarify decision, never act on it) or `on`; production deploys in `shadow`. Needs migration 0017 |
 | `ASSISTANT_ENGINE` | no | `go` runs the tool loop in this process; `langgraph` sends each run to the LangGraph engine (`langgraph-engine/`), which calls the tools back over MCP |
 | `ASSISTANT_ENGINE_URL` | no | `http://127.0.0.1:8090/run`; with `ASSISTANT_ENGINE=langgraph`, must be loopback |
 | `ASSISTANT_TOOLS_ADDR` | no | `127.0.0.1:8091`, the MCP tool listener for the engine; must be loopback |
@@ -229,6 +230,7 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 | `tool_result` | `{ "id", "tool", "count", "latency_ms", "retrieval", "titles", "error" }` |
 | `picks` | `{ "message", "picks": [{ "movie", "reason", "similarity", "source" }], "dropped" }` |
 | `message` | `{ "text" }`: a clarifying question or a decline |
+| `clarify` | `{ "facet", "question", "options": [{ "value", "label" }] }`: the clarify policy asked instead of recommending; a `message` event with the same question follows |
 | `preference` | `{ "id", "facet", "value"?, "movie_id"?, "label", "polarity", "strength", "scope", "source", "status" }`: a preference the run saved; `scope` is `saved` or `session`, `status` is `created`, `updated` or `unchanged` |
 | `error` | `{ "code", "message" }` |
 | `done` | `{ "run_id", "status", "model", "usage": { "input_tokens", "output_tokens" }, "latency_ms", "remaining_today", "trace_id"? }`; `trace_id` is present only when tracing is on |
@@ -301,6 +303,8 @@ If the model is unconfigured, rate limited, down, or over the daily budget, the 
 - Scope and source are decided in Go from the person's latest message, never from the model's arguments. A facet the message does not name ("horror" in "I never watch horror") is stored as an inferred, mild session facet that filters nothing. That keeps a planted instruction in a tool result from saving or enforcing a preference.
 - `update_preference` is capped at 4 writes per run and `get_preferences` at 2 reads, outside the 8-call cap for catalog tools. The database caps active facets at 30 saved and 20 per chat.
 - Facets never feed the taste vector: `refresh_user_embedding` still reads only interactions.
+
+**Clarify or recommend.** After the first round of catalog tools, a policy decides once per run whether to recommend, ask one question, or show a diverse slate (one title per answer) that lets the person steer. It needs at least 6 candidates. For each facet (films or series, genre, era, language, length), Go computes the expected information gain of asking: a 1/(10+rank) prior over the candidates, and a 0.25 chance the person says either is fine. Facets the search already pinned are skipped. The policy is a linear softmax over 11 numeric features with a 0.05 floor on every eligible action, drawn with a seed from the run ID. Asking needs a gain of at least 0.25 bits and is never eligible right after a question. Questions and options are Go templates, so asking costs no model tokens. The weights live in `assistant/clarify_policy.json` (`clarify-v0` is set by hand and replaced once trained offline). The audit row records the version, the action, its propensity and the features, numbers only. The LangGraph engine does not run the policy yet.
 
 **Tracing.** Assistant runs are traced with OpenTelemetry, following the GenAI semantic conventions (development status; the attribute keys live in `telemetry/` because Go's semconv package dropped them). Each reserved run is an `invoke_agent cinematch-assistant` span. Under it, each model call is a `chat {model}` client span with token usage and finish reason, and each tool call or `present_picks` is an `execute_tool {name}` span with its result count. Nudges and the per-run token cap are events on the run span. The LLM client also records the `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` histograms. Spans hold names, counts, timings, and error types, never prompt or reply text, tool arguments, titles, or user IDs; tests fail if any of those reach a span. Refused runs and every other endpoint create no spans, so a run is at most 40 spans and the daily caps bound the volume well under Cloud Trace's free 2.5 million spans a month. The handler flushes for up to a second after `done`, before it returns, because Cloud Run throttles CPU once a response ends. Production exports traces only; metrics stay local because Cloud Monitoring bills custom metrics past a small allotment.
 

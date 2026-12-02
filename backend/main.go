@@ -119,6 +119,12 @@ func main() {
 			feed, err := recommendations.Recommend(ctx, userID)
 			return feed.Movies, feed.Source, err
 		})).WithPreferences(supabase)
+	clarifyMode, err := assistant.ParseClarifyMode(os.Getenv("ASSISTANT_CLARIFY_POLICY"))
+	if err != nil {
+		slog.Error("invalid assistant configuration", "error", err)
+		os.Exit(1)
+	}
+	agent.WithClarifyPolicy(clarifyMode)
 	var assistantRunner handlers.AssistantRunner = agent
 	var toolsServer *http.Server
 	if engine := os.Getenv("ASSISTANT_ENGINE"); engine == assistant.EngineLangGraph {

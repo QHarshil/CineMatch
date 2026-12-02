@@ -108,6 +108,12 @@ type AssistantRunResult struct {
 	// against an older schema.
 	ConversationID string `json:"conversation_id,omitempty"`
 	TurnIndex      *int   `json:"turn_index,omitempty"`
+	// The clarify policy's decision, also from migration 0017, sent only when
+	// the policy ran.
+	PolicyVersion    string             `json:"policy_version,omitempty"`
+	PolicyAction     string             `json:"policy_action,omitempty"`
+	PolicyPropensity float64            `json:"policy_propensity,omitempty"`
+	PolicyFeatures   map[string]float64 `json:"policy_features,omitempty"`
 }
 
 // FinishAssistantRun records the outcome on a reserved run.

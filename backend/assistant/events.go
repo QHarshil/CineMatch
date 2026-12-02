@@ -15,6 +15,7 @@ const (
 	EventPicks      = "picks"
 	EventMessage    = "message"
 	EventPreference = "preference"
+	EventClarify    = "clarify"
 	EventDone       = "done"
 	EventError      = "error"
 )
@@ -103,6 +104,16 @@ type PreferenceData struct {
 	Status string `json:"status"`
 }
 
+// ClarifyData is a question the clarify policy asks instead of recommending.
+// The question and options come from Go templates and the vocabulary. A
+// message event with the same question follows, for clients that do not show
+// options.
+type ClarifyData struct {
+	Facet    string          `json:"facet"`
+	Question string          `json:"question"`
+	Options  []clarifyOption `json:"options"`
+}
+
 // ErrorData reports a failure the client should display.
 type ErrorData struct {
 	Code    string `json:"code"`
@@ -133,6 +144,8 @@ type Outcome struct {
 	// Engine is the loop that drove the model: EngineGo or a remote engine.
 	Engine string
 	Timing Timing
+	// Policy is the clarify decision, when the policy ran.
+	Policy *PolicyDecision
 }
 
 // Timing is where a run's model time went. Tool time is the sum of the

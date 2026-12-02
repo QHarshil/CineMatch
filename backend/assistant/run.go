@@ -47,6 +47,11 @@ type runState struct {
 	// catalogCalls counts tool calls against maxToolCallsPerRun; preference
 	// tools have their own counts.
 	catalogCalls, prefWrites, prefReads int
+	// constrained holds the facets a search pinned with filters, and
+	// askedBefore whether the last assistant turn was a question. The clarify
+	// policy reads both.
+	constrained map[string]bool
+	askedBefore bool
 
 	emitMu sync.Mutex
 	closed bool
@@ -69,6 +74,7 @@ func (a *Agent) newRun(req Request, emit Emitter) *runState {
 		turnIndex:      req.TurnIndex,
 		query:          cleanText(latest, 200),
 		latest:         latest,
+		askedBefore:    askedLastTurn(req.Turns),
 		grounded:       newGroundingSet(),
 		out:            Outcome{Model: a.ModelName(), Engine: EngineGo},
 		sink:           emit,
@@ -131,6 +137,13 @@ func (s *runState) setTiming(t Timing) {
 	s.mu.Lock()
 	s.out.Timing = t
 	s.mu.Unlock()
+}
+
+// searched reports whether a catalog tool has run.
+func (s *runState) searched() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.catalogCalls > 0
 }
 
 func (s *runState) hasGrounded() bool {

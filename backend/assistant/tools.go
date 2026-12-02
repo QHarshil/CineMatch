@@ -324,6 +324,7 @@ func (s *runState) searchCatalog(ctx context.Context, arguments string) toolResu
 	rules := s.rules()
 	searchFilters, applied := rules.apply(filters)
 	notes = append(notes, applied...)
+	s.noteConstrained(searchFilters)
 	result, err := s.agent.catalog.Search(ctx, query, rules.fetchLimit(args.limit()), searchFilters)
 	if err != nil {
 		return errorResult("catalog search is unavailable")
@@ -393,6 +394,7 @@ func (s *runState) findSimilar(ctx context.Context, arguments string) toolResult
 	rules := s.rules()
 	searchFilters, applied := rules.apply(filters)
 	notes = append(notes, applied...)
+	s.noteConstrained(searchFilters)
 	similar, err := s.agent.titles.SimilarToTitle(ctx, seed.movie.ID, rules.fetchLimit(defaultSearchLimit), searchFilters)
 	if err != nil {
 		return errorResult("similarity lookup is unavailable")

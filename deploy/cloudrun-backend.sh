@@ -94,6 +94,10 @@ add_optional ASSISTANT_IP_DAILY_RUNS "$(get ASSISTANT_IP_DAILY_RUNS)"
 add_optional ASSISTANT_DAILY_RUNS "$(get ASSISTANT_DAILY_RUNS)"
 add_optional ASSISTANT_DAILY_TOKENS "$(get ASSISTANT_DAILY_TOKENS)"
 add_optional ASSISTANT_DAILY_SECONDS "$(get ASSISTANT_DAILY_SECONDS)"
+# The clarify policy starts in shadow: decisions are logged, never acted on.
+# It writes migration 0017's policy columns, so apply 0017 first.
+CLARIFY_POLICY="$(get DEPLOY_ASSISTANT_CLARIFY_POLICY)"
+add_env ASSISTANT_CLARIFY_POLICY "${CLARIFY_POLICY:-shadow}"
 add_optional EMBED_DAILY_LIMIT "$(get EMBED_DAILY_LIMIT)"
 add_optional EMBED_MODEL "$(get EMBED_MODEL)"
 add_optional RANKER_MODEL "$(get RANKER_MODEL)"

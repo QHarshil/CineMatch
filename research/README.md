@@ -33,6 +33,31 @@ Mapping rules:
 
 `results/catalog_overlap.json` holds the counts. 556 of 1,124 CineMatch movies map. 547 of the 568 unmapped titles were released in 2024 or later, after the last MovieLens rating (October 2023).
 
+## Split
+
+One global cutoff per phase, the same for every user. A positive is a rating of 4.0 or higher.
+
+| Phase | Fit on | Evaluate on |
+|---|---|---|
+| tuning | ratings before 2022-01-01 | 2022-01-01 to 2022-12-31 |
+| test | ratings before 2023-01-01 (train plus validation) | 2023-01-01 to the last rating (2023-10-13) |
+
+- **History:** a user's last 50 positives before the cutoff, by timestamp, ties broken by movieId.
+- **Targets:** every positive in the window on a title the user had not rated before the cutoff.
+- **Exclusions:** every title the user rated before the cutoff, at any rating, is removed from their ranking.
+- **Training matrix:** positives before the cutoff from users with at least 5 of them in the universe.
+
+Slices:
+- `main`: at least one positive before the cutoff and at least one target.
+- `onboarding`: no positives before the cutoff. The first 5 window positives are the history and the rest are targets.
+- `cold`: `main` users scored only on targets with no positives before the cutoff.
+
+Universes are rebuilt per phase from counts before that phase's cutoff:
+- `ucm`: CineMatch movies mapped to MovieLens (534 titles in tuning, 556 in test).
+- `u20k`: the 20,000 titles with the most positives before the cutoff, plus every `ucm` title, plus titles first rated inside the window with 20 or more window positives (about 20,100 titles).
+
+The masked-recent variant hides every pre-cutoff interaction with a title released in 2021 or later (MovieLens title year, else the CineMatch year) from model inputs. Those titles stay in the catalog and as targets, so they behave like live titles with no interaction data. Each result file reports how many targets are cold.
+
 ## Metrics
 
 Every metric takes one user's ranking over the full catalog after their already-rated titles are removed. Nothing is sampled.

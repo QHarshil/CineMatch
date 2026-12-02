@@ -89,6 +89,33 @@ describe("edge cache", () => {
     ]);
   });
 
+  it("shares one entry between limit=020 and limit=20 and forwards the canonical value", async () => {
+    const upstream = goOrigin();
+    const worker = await loadWorker();
+    const offset = Math.floor(Math.random() * 1_000_000);
+    const first = await send(
+      worker,
+      testEnv(serviceAccount),
+      apiRequest(`/movies?limit=020&offset=00${offset}`, { host: WORKERS_DEV }),
+    );
+    const second = await send(
+      worker,
+      testEnv(serviceAccount),
+      apiRequest(`/movies?offset=${offset}&limit=20`, { host: WORKERS_DEV }),
+    );
+    expect([first.headers.get("x-edge-cache"), second.headers.get("x-edge-cache")]).toEqual(["MISS", "HIT"]);
+    expect(upstream.forwarded.map((request) => request.url)).toEqual([
+      `${BACKEND_URL}/movies?limit=20&offset=${offset}`,
+    ]);
+  });
+
+  it("forwards a non-numeric limit unchanged so Go can reject it", async () => {
+    const upstream = goOrigin({}, 400);
+    const worker = await loadWorker();
+    await send(worker, testEnv(serviceAccount), apiRequest("/movies?limit=ten", { host: WORKERS_DEV }));
+    expect(upstream.forwarded[0]?.url).toBe(`${BACKEND_URL}/movies?limit=ten`);
+  });
+
   it.each(["Authorization", "X-Authorization"])("never caches a request carrying %s", async (header) => {
     const upstream = goOrigin();
     const worker = await loadWorker();

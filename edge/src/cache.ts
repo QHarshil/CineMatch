@@ -13,19 +13,31 @@ export interface CachedResponse {
   expiresAt: number;
 }
 
+// Params the handlers read with boundedIntParam, which uses strconv.Atoi and
+// so accepts a sign and leading zeros.
+const INTEGER_PARAMS = new Set(["limit", "offset", "runtime_max", "year_max", "year_min"]);
+
 /**
  * Builds the query string for a cache key and for the origin request: only
  * the params the handler reads, first value wins (as with Go's Query().Get),
- * whitespace collapsed, empty values dropped. Params come out in the order of
- * the list, which routes.ts keeps sorted.
+ * whitespace collapsed, empty values dropped, integers in canonical decimal.
+ * Params come out in the order of the list, which routes.ts keeps sorted.
  */
 export function normalizedQuery(search: URLSearchParams, params: readonly string[]): string {
   const kept: [string, string][] = [];
   for (const name of params) {
     const value = search.get(name)?.replace(/\s+/g, " ").trim();
-    if (value) kept.push([name, value]);
+    if (value) kept.push([name, INTEGER_PARAMS.has(name) ? canonicalInteger(value) : value]);
   }
   return new URLSearchParams(kept).toString();
+}
+
+/** Rewrites "020" or "+20" as "20". Anything Atoi would reject passes through so Go can return its 400. */
+function canonicalInteger(value: string): string {
+  const match = /^([+-]?)0*(\d+)$/.exec(value);
+  const digits = match?.[2];
+  if (!digits) return value;
+  return match[1] === "-" && digits !== "0" ? `-${digits}` : digits;
 }
 
 /** Seconds to keep a 200: the origin's s-maxage when present, else the route default. */

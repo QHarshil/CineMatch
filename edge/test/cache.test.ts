@@ -37,6 +37,31 @@ describe("normalizedQuery", () => {
     );
   });
 
+  it.each([
+    ["limit=020", "limit=20"],
+    ["limit=+20", "limit=20"],
+    ["offset=0000", "offset=0"],
+    ["offset=-0", "offset=0"],
+    ["year_min=-01990", "year_min=-1990"],
+    ["runtime_max=%20090%20", "runtime_max=90"],
+    ["year_max=2024&year_min=1990", "year_max=2024&year_min=1990"],
+  ])("writes integer params in canonical decimal: %s", (query, normalized) => {
+    expect(normalizedQuery(new URLSearchParams(query), DISCOVER_PARAMS.concat("offset").sort())).toBe(normalized);
+  });
+
+  it.each(["limit=ten", "limit=1e3", "limit=20.0", "limit=0x14", "limit=2_0", "limit=--2"])(
+    "leaves the non-integer %s for Go to reject",
+    (query) => {
+      expect(normalizedQuery(new URLSearchParams(query), ["limit"])).toBe(new URLSearchParams(query).toString());
+    },
+  );
+
+  it("does not rewrite numeric text in other params", () => {
+    expect(normalizedQuery(new URLSearchParams("q=007&rating_min=07.50"), DISCOVER_PARAMS)).toBe(
+      "q=007&rating_min=07.50",
+    );
+  });
+
   it("returns an empty string for routes without params", () => {
     expect(normalizedQuery(new URLSearchParams("limit=5"), [])).toBe("");
   });

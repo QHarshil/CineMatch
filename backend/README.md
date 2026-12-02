@@ -25,9 +25,9 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `ALLOWED_ORIGINS` | no | `http://localhost:3000` |
 | `RATE_LIMIT_RPM` | no | `60` |
 | `OMDB_API_KEY` | no | - (IMDb/Rotten Tomatoes ratings are hidden if unset) |
-| `OPENAI_API_KEY` | no | - (query embeddings for `/discover`; search runs keyword-only if unset) |
-| `EMBED_MODEL` | no | `text-embedding-3-small`; must match the model that embedded the catalog |
-| `EMBED_DAILY_LIMIT` | no | `5000` upstream embedding calls per instance per UTC day |
+| `GEMINI_API_KEY` | no | - (query embeddings for `/discover`; search runs keyword-only if unset). Use a key from a Google Cloud project with no billing account, so calls past the free quota get 429 instead of a bill |
+| `EMBED_MODEL` | no | `gemini-embedding-001`; must match the model that embedded the catalog |
+| `EMBED_DAILY_LIMIT` | no | `950` upstream embedding calls per instance per UTC day, just under the free tier's 1,000 a day |
 | `LLM_BASE_URL` | no | - (OpenAI-compatible chat API, e.g. `http://localhost:11434/v1`; the assistant answers from search alone if unset) |
 | `LLM_MODEL` | no | - (e.g. `qwen3:8b` on Ollama) |
 | `LLM_API_KEY` | no | - (empty for local Ollama) |
@@ -98,7 +98,7 @@ Title search using Postgres ILIKE backed by a trigram GIN index. `q` is 1-200 ch
 
 **GET /discover?q=slow-burn+sci-fi&type=tv&limit=20**
 
-Natural-language search. The query is embedded with `text-embedding-3-small` (the model that embedded the catalog) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP.
+Natural-language search. The query is embedded with `gemini-embedding-001` (`RETRIEVAL_QUERY`, 1536 dimensions, L2-normalized; the catalog uses the same model with `RETRIEVAL_DOCUMENT`) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP.
 
 | Param | Validation |
 |-------|------------|
@@ -131,7 +131,7 @@ Natural-language search. The query is embedded with `text-embedding-3-small` (th
 }
 ```
 
-A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, or OpenAI down), and `cached` when Supabase was unreachable and results come from the popular cache.
+A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, a free-tier 429, or Gemini down or slower than 5 seconds), and `cached` when Supabase was unreachable and results come from the popular cache.
 
 ### Authenticated (require `Authorization: Bearer <supabase-jwt>`)
 
@@ -258,7 +258,7 @@ RequestID and ClientIP come first so the rate limiter and logger see the request
 
 **Graceful degradation.** A `PopularMoviesCache` holds the top 50 movies in memory, refreshed hourly. When Supabase is unreachable, `/movies`, `/search`, `/discover`, and `/recommend` all fall back to this cache instead of returning 500s. Search does a basic title substring match against cached movies. This keeps the site functional during database maintenance or outages.
 
-**Hybrid retrieval.** Embeddings capture mood and plot ("a heist that goes wrong") but miss exact titles and typos; full-text and trigram matching catch those. Reciprocal rank fusion combines them by rank, so the three scores never need calibrating against each other. Filters are applied inside each ranker, and pgvector 0.8 iterative index scans keep the HNSW search walking until enough rows pass them. Query embeddings go through an LRU cache and a per-day call cap (`embed.Budgeted`), so repeated queries are free and spend is bounded even under a traffic spike.
+**Hybrid retrieval.** Embeddings capture mood and plot ("a heist that goes wrong") but miss exact titles and typos; full-text and trigram matching catch those. Reciprocal rank fusion combines them by rank, so the three scores never need calibrating against each other. Filters are applied inside each ranker, and pgvector 0.8 iterative index scans keep the HNSW search walking until enough rows pass them. Query embeddings go through an LRU cache and a per-day call cap (`embed.Budgeted`), so repeated queries cost nothing and a traffic spike stays inside the free quota. The client makes one attempt with a 5-second timeout and sends the key in the `x-goog-api-key` header, and error messages never include it. The cap resets at 00:00 UTC and Google's quota at midnight Pacific, so the two windows overlap; calls past Google's quota get 429 and search falls back to keyword matching.
 
 **Grounded assistant.** The agent (`assistant/`) runs a tool-calling loop against any OpenAI-compatible chat API (`llm/`), so Ollama, Groq, Gemini, and OpenAI differ only by `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY`. Its tools are read-only: `search_catalog` (hybrid search with filters), `find_similar` (filtered vector search from one title), `get_taste_profile`, `get_recommendations` (the two-stage pipeline), and `present_picks`, which ends the run. Every title a tool returns gets a short ref (`t3`), and `present_picks` only accepts refs the agent has seen, so a model cannot recommend a title outside the catalog. Rejected refs are counted in the audit log. Short refs matter because small models copy them reliably where they garble UUIDs.
 

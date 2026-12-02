@@ -1,0 +1,463 @@
+{
+  "config": "ucm",
+  "settings": {
+    "universe": "ucm",
+    "mask_recent": false,
+    "seed": 20260101,
+    "validation_start": "2022-01-01",
+    "test_start": "2023-01-01",
+    "top_n": 50,
+    "bootstrap_resamples": 1000,
+    "popularity_window_days": 365,
+    "ease_lambdas": [
+      100.0,
+      250.0,
+      500.0,
+      1000.0,
+      2000.0
+    ],
+    "ease_top20_lambdas": [
+      100.0,
+      250.0,
+      500.0,
+      1000.0,
+      2000.0
+    ],
+    "ease_top20_neighbors": 20
+  },
+  "regime": {
+    "tuning": {
+      "cutoff": "2022-01-01",
+      "window_end": "2023-01-01",
+      "items": 534,
+      "users": 153561,
+      "interactions": 4133237,
+      "density": 0.05040436175042201,
+      "median_history_length": 50.0,
+      "masked_items": 0,
+      "cold_items": 30,
+      "main_targets": 30180,
+      "main_cold_targets": 3603,
+      "evaluation_users": {
+        "main": 4753,
+        "onboarding": 3745,
+        "cold": 2048
+      }
+    },
+    "test": {
+      "cutoff": "2023-01-01",
+      "window_end": "end of data",
+      "items": 556,
+      "users": 157428,
+      "interactions": 4295251,
+      "density": 0.0490717761944115,
+      "median_history_length": 50.0,
+      "masked_items": 0,
+      "cold_items": 28,
+      "main_targets": 25206,
+      "main_cold_targets": 2927,
+      "evaluation_users": {
+        "main": 4126,
+        "onboarding": 3303,
+        "cold": 1520
+      }
+    }
+  },
+  "tuning": {
+    "ease": {
+      "selected_lambda": 100.0,
+      "validation": {
+        "100.0": {
+          "recall@10": 0.19174715050477728,
+          "ndcg@10": 0.1600746242756552
+        },
+        "250.0": {
+          "recall@10": 0.19134873880823808,
+          "ndcg@10": 0.15947763876459964
+        },
+        "500.0": {
+          "recall@10": 0.1908214193875881,
+          "ndcg@10": 0.15921106111138597
+        },
+        "1000.0": {
+          "recall@10": 0.19012419891864454,
+          "ndcg@10": 0.1586407859063721
+        },
+        "2000.0": {
+          "recall@10": 0.1887360196901539,
+          "ndcg@10": 0.1577248353214594
+        }
+      }
+    },
+    "ease_top20": {
+      "selected_lambda": 100.0,
+      "validation": {
+        "100.0": {
+          "recall@10": 0.18139420716740304,
+          "ndcg@10": 0.1517537791169573
+        },
+        "250.0": {
+          "recall@10": 0.18028137617344434,
+          "ndcg@10": 0.15111908109453606
+        },
+        "500.0": {
+          "recall@10": 0.17921529927631338,
+          "ndcg@10": 0.15028442559780134
+        },
+        "1000.0": {
+          "recall@10": 0.17894863394547805,
+          "ndcg@10": 0.14980054101458695
+        },
+        "2000.0": {
+          "recall@10": 0.17564537351513998,
+          "ndcg@10": 0.14792011912581773
+        }
+      }
+    }
+  },
+  "test": {
+    "main": {
+      "users": 4126,
+      "targets": 25206,
+      "cold_targets": 2927,
+      "models": {
+        "popularity": {
+          "recall@10": {
+            "estimate": 0.21422464203002253,
+            "low": 0.205588748566966,
+            "high": 0.2229609825227554
+          },
+          "ndcg@10": {
+            "estimate": 0.1624492105972788,
+            "low": 0.1559954136836514,
+            "high": 0.16878000907405646
+          },
+          "recall@50": {
+            "estimate": 0.45953049999873014,
+            "low": 0.44864404593058466,
+            "high": 0.4708165837864894
+          },
+          "popularity_pct@10": {
+            "estimate": 77.92553669134493,
+            "low": 77.69390873631681,
+            "high": 78.15177408485233
+          },
+          "coverage@10": {
+            "estimate": 0.43345323741007197
+          }
+        },
+        "ease": {
+          "recall@10": {
+            "estimate": 0.20934174687810173,
+            "low": 0.20006361372711956,
+            "high": 0.21795330280682312
+          },
+          "ndcg@10": {
+            "estimate": 0.17356568964806293,
+            "low": 0.16681264011799066,
+            "high": 0.18110383669097915
+          },
+          "recall@50": {
+            "estimate": 0.467698671249549,
+            "low": 0.4572241340135614,
+            "high": 0.47814016238879664
+          },
+          "popularity_pct@10": {
+            "estimate": 79.16316558968046,
+            "low": 78.81416571783775,
+            "high": 79.49956223823656
+          },
+          "coverage@10": {
+            "estimate": 0.7266187050359713
+          }
+        },
+        "ease_top20": {
+          "recall@10": {
+            "estimate": 0.19713316252337096,
+            "low": 0.18861135155306266,
+            "high": 0.20639910767182948
+          },
+          "ndcg@10": {
+            "estimate": 0.16376879710844897,
+            "low": 0.15685316647479014,
+            "high": 0.17109907298549823
+          },
+          "recall@50": {
+            "estimate": 0.44108596951534806,
+            "low": 0.4306645305863121,
+            "high": 0.45142840126668327
+          },
+          "popularity_pct@10": {
+            "estimate": 82.48138449976808,
+            "low": 82.17883510690237,
+            "high": 82.79784222791423
+          },
+          "coverage@10": {
+            "estimate": 0.6870503597122302
+          }
+        }
+      },
+      "paired_differences": {
+        "ease - popularity": {
+          "recall@10": {
+            "estimate": -0.004882895151920845,
+            "low": -0.01576305455531703,
+            "high": 0.005876228177488474
+          },
+          "ndcg@10": {
+            "estimate": 0.011116479050784122,
+            "low": 0.003382661131097163,
+            "high": 0.01875903775477517
+          }
+        },
+        "ease_top20 - ease": {
+          "recall@10": {
+            "estimate": -0.012208584354730741,
+            "low": -0.01698227558110011,
+            "high": -0.0075277157437542794
+          },
+          "ndcg@10": {
+            "estimate": -0.009796892539613961,
+            "low": -0.012519226836045111,
+            "high": -0.007090635362794694
+          }
+        }
+      }
+    },
+    "onboarding": {
+      "users": 3303,
+      "targets": 106254,
+      "cold_targets": 1305,
+      "models": {
+        "popularity": {
+          "recall@10": {
+            "estimate": 0.29115750952717345,
+            "low": 0.28335314156442676,
+            "high": 0.2990849498291596
+          },
+          "ndcg@10": {
+            "estimate": 0.30348011022135324,
+            "low": 0.294671644568543,
+            "high": 0.3117315291818867
+          },
+          "recall@50": {
+            "estimate": 0.43283480771623956,
+            "low": 0.4259015119432448,
+            "high": 0.4394676752162923
+          },
+          "popularity_pct@10": {
+            "estimate": 83.07202739171059,
+            "low": 83.01036725115819,
+            "high": 83.14092608746789
+          },
+          "coverage@10": {
+            "estimate": 0.02697841726618705
+          }
+        },
+        "ease": {
+          "recall@10": {
+            "estimate": 0.35898822138604153,
+            "low": 0.350526265203831,
+            "high": 0.36755335457424465
+          },
+          "ndcg@10": {
+            "estimate": 0.37363932628404894,
+            "low": 0.3643737675743747,
+            "high": 0.38229510779080256
+          },
+          "recall@50": {
+            "estimate": 0.47350550362650823,
+            "low": 0.4667718853838858,
+            "high": 0.4804914146046944
+          },
+          "popularity_pct@10": {
+            "estimate": 89.94076401004537,
+            "low": 89.65572337770112,
+            "high": 90.21203670578525
+          },
+          "coverage@10": {
+            "estimate": 0.6187050359712231
+          }
+        },
+        "ease_top20": {
+          "recall@10": {
+            "estimate": 0.3543548673884732,
+            "low": 0.345934209641067,
+            "high": 0.36252898399242633
+          },
+          "ndcg@10": {
+            "estimate": 0.36878338500016544,
+            "low": 0.3599227610520253,
+            "high": 0.37771804110692764
+          },
+          "recall@50": {
+            "estimate": 0.45456084539188196,
+            "low": 0.448206243939991,
+            "high": 0.4614289677816634
+          },
+          "popularity_pct@10": {
+            "estimate": 90.11877691307446,
+            "low": 89.84087124033744,
+            "high": 90.37953043559702
+          },
+          "coverage@10": {
+            "estimate": 0.5953237410071942
+          }
+        }
+      },
+      "paired_differences": {
+        "ease - popularity": {
+          "recall@10": {
+            "estimate": 0.06783071185886808,
+            "low": 0.06046521260133886,
+            "high": 0.07566401876120313
+          },
+          "ndcg@10": {
+            "estimate": 0.07015921606269575,
+            "low": 0.062348201246880536,
+            "high": 0.07817738083068268
+          }
+        },
+        "ease_top20 - ease": {
+          "recall@10": {
+            "estimate": -0.004633353997568348,
+            "low": -0.006887161262728927,
+            "high": -0.002412933888864862
+          },
+          "ndcg@10": {
+            "estimate": -0.0048559412838835555,
+            "low": -0.006461629966345804,
+            "high": -0.003348213269353829
+          }
+        }
+      }
+    },
+    "cold": {
+      "users": 1520,
+      "targets": 2927,
+      "cold_targets": 2927,
+      "models": {
+        "popularity": {
+          "recall@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "recall@50": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "popularity_pct@10": {
+            "estimate": 79.50942469708444,
+            "low": 79.11303335620977,
+            "high": 79.90755011122681
+          },
+          "coverage@10": {
+            "estimate": 0.4136690647482014
+          }
+        },
+        "ease": {
+          "recall@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "recall@50": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "popularity_pct@10": {
+            "estimate": 74.68784906285498,
+            "low": 74.12431962324877,
+            "high": 75.28827045271677
+          },
+          "coverage@10": {
+            "estimate": 0.7068345323741008
+          }
+        },
+        "ease_top20": {
+          "recall@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "recall@50": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "popularity_pct@10": {
+            "estimate": 78.78327929761454,
+            "low": 78.26635729245551,
+            "high": 79.31266550904013
+          },
+          "coverage@10": {
+            "estimate": 0.658273381294964
+          }
+        }
+      },
+      "paired_differences": {
+        "ease - popularity": {
+          "recall@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          }
+        },
+        "ease_top20 - ease": {
+          "recall@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          },
+          "ndcg@10": {
+            "estimate": 0.0,
+            "low": 0.0,
+            "high": 0.0
+          }
+        }
+      }
+    }
+  },
+  "runtime": {
+    "split_seconds": 2.2,
+    "tuning_seconds": 1.2,
+    "test_fit_seconds": 0.3,
+    "test_evaluation_seconds": 1.1,
+    "total_seconds": 4.8
+  },
+  "date": "2026-12-02",
+  "git": {
+    "commit": "ed774301a58bbcfa483f2e6f5eecd1aac2fa1c3c",
+    "code_dirty": false
+  },
+  "hardware": {
+    "cpu": "Apple M4 Pro",
+    "memory_gb": 24.0,
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.13.13"
+  },
+  "peak_memory_gb": 3.35
+}

@@ -95,10 +95,24 @@ class RaggedItems:
         """Return the list length of every user."""
         return np.diff(self.offsets)
 
+    def rows(self, start: int, stop: int) -> "RaggedItems":
+        """Return the lists at positions ``start`` to ``stop`` on their own."""
+        offsets = self.offsets[start : stop + 1]
+        return RaggedItems(
+            offsets=offsets - offsets[0],
+            items=self.items[offsets[0] : offsets[-1]],
+        )
+
     def to_csr(self, n_items: int) -> sparse.csr_matrix:
         """Return a binary ``(users, n_items)`` float32 matrix of the lists."""
+        # scipy keeps the index arrays it is given and sum_duplicates sorts
+        # them in place, so the lists are copied to keep their time order.
         matrix = sparse.csr_matrix(
-            (np.ones(self.items.size, dtype=np.float32), self.items, self.offsets),
+            (
+                np.ones(self.items.size, dtype=np.float32),
+                self.items.copy(),
+                self.offsets.copy(),
+            ),
             shape=(len(self), n_items),
         )
         matrix.sum_duplicates()
@@ -145,14 +159,17 @@ class PhaseSplit:
     """Everything a model may fit on and every slice it is scored on.
 
     ``training_matrix`` rows are users with at least five visible positives
-    before the cutoff. ``positive_items`` and ``positive_timestamps`` list every
-    visible positive before the cutoff (all users), for count-based models.
+    before the cutoff. ``training_sequences`` holds the same positives as one
+    time-ordered list per training user (ties by movieId), for sequence
+    models. ``positive_items`` and ``positive_timestamps`` list every visible
+    positive before the cutoff (all users), for count-based models.
     """
 
     phase: Phase
     item_ids: np.ndarray
     training_user_ids: np.ndarray
     training_matrix: sparse.csr_matrix
+    training_sequences: RaggedItems
     positive_items: np.ndarray
     positive_timestamps: np.ndarray
     masked_items: np.ndarray
@@ -344,6 +361,15 @@ def build_phase_split(
     )
     training_matrix.sum_duplicates()
     training_matrix.data[:] = 1.0
+    # Item index order equals movieId order, so it breaks timestamp ties.
+    sequence_order = np.lexsort(
+        (items[trainable], timestamps[trainable], users[trainable])
+    )
+    training_sequences = ragged_from_sorted(
+        training_user_ids,
+        users[trainable][sequence_order],
+        items[trainable][sequence_order],
+    )
     cold_items = np.bincount(items[visible_positive], minlength=n_items) == 0
 
     window_positive = in_window & positive
@@ -387,6 +413,7 @@ def build_phase_split(
         item_ids=item_ids,
         training_user_ids=training_user_ids,
         training_matrix=training_matrix,
+        training_sequences=training_sequences,
         positive_items=items[visible_positive],
         positive_timestamps=timestamps[visible_positive],
         masked_items=masked_items,

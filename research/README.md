@@ -155,6 +155,28 @@ Reading the tables:
 - On u20k, EASE peaks at λ = 1,000 and top-20 at 100, as before. u20k-masked EASE now peaks at 16,000, past the old cap of 2,000. Its main-slice NDCG@10 rises from 0.102 to 0.104, while coverage@10 falls from 0.111 to 0.079 and the popularity percentile rises from 96.8 to 98.0. A large λ pulls EASE towards raw co-occurrence counts, which favour popular titles.
 - Masking raises popularity's onboarding Recall@10 (ucm 0.291 to 0.330, u20k 0.290 to 0.331) while it lowers main Recall@10 (ucm 0.214 to 0.154). It is not a leak. Both variants score the same onboarding users with the same seeds, targets and exclusions; only the popularity list changes. Unmasked, three of the ucm top 10 are 2021 and 2022 releases (Dune, Spider-Man: No Way Home, Everything Everywhere All at Once). Masking hides their positives, so Pulp Fiction and two Lord of the Rings films take those slots. Onboarding users are new MovieLens accounts rating older favourites: 5.2% of their ucm targets are 2021+ releases, against 25.7% for main users (4.0% and 17.1% on u20k). Last year's most-liked titles are a poor prior for them, and masking removes the recent ones.
 
+## SASRec
+
+SASRec (Kang and McAuley, ICDM 2018) trained with a full-softmax cross-entropy loss (Klenitskiy and Vasilev, RecSys 2023), on item IDs only.
+
+- **Network:** item and learned position embeddings, pre-norm causal self-attention blocks with 2 heads, a ReLU position-wise layer, and the item embeddings reused as the output layer. ucm uses dim 64 and u20k dim 128, both with 2 blocks and sequences of up to 50 titles.
+- **Data:** each training user's positives before the cutoff, in time order with ties broken by movieId. Every title after a user's first is a next-title target once, in windows of 50 cut from the newest end. Scoring reads the same last-50 history EASE gets.
+- **Loss:** every position predicts the next title with a softmax over the whole catalog. No negatives are sampled.
+- **Tuning:** Adam with a grid over learning rate and dropout (`configs/sasrec-*.toml`). Each fit is scored on validation NDCG@10 of the tuning main slice after every epoch and stops after 3 epochs without a gain. The best setting is refit on everything before the test cutoff for its best epoch count, once per seed, and tested once.
+- **Comparison:** the same run tunes and refits EASE and EASE top-20, so differences are paired over the same users and the same bootstrap resamples. SASRec's row is the per-user mean over 3 seeds; each seed also gets its own paired difference.
+- **Serving gate:** SASRec replaces EASE top-20 on ucm only if the paired NDCG@10 difference on the main slice has a 95% interval above zero (plan section S-B).
+
+```sh
+.venv/bin/python -m cinematch_research.sasrec_harness configs/sasrec-ucm.toml
+.venv/bin/python -m cinematch_research.sasrec_harness configs/sasrec-u20k.toml
+.venv/bin/python -m cinematch_research.report
+```
+
+Training uses MPS when it is available and the CPU otherwise (`--device`). CI installs the CPU wheel and trains only on tiny synthetic sequences.
+
+<!-- sasrec:start -->
+<!-- sasrec:end -->
+
 ## Clarify episodes
 
 ```sh

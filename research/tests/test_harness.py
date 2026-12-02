@@ -23,6 +23,7 @@ from cinematch_research.harness import (
 )
 from cinematch_research.models.popularity import PopularityModel
 from cinematch_research.report import latest_results
+from cinematch_research.sasrec_harness import SASREC_CONFIG_PREFIX
 
 TUNING, TEST = split_phases(date(2022, 1, 1), date(2023, 1, 1))
 
@@ -181,7 +182,11 @@ def test_run_experiment_reports_every_slice_and_model(mask_recent: bool):
 
 @pytest.mark.parametrize(
     "config_path",
-    sorted(paths.CONFIGS_DIR.glob("*.toml")),
+    sorted(
+        config_path
+        for config_path in paths.CONFIGS_DIR.glob("*.toml")
+        if not config_path.name.startswith(SASREC_CONFIG_PREFIX)
+    ),
     ids=lambda config_path: config_path.stem,
 )
 def test_committed_baseline_results_picked_an_interior_lambda(config_path: Path):

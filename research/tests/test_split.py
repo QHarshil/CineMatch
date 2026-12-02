@@ -106,6 +106,49 @@ def test_no_event_at_or_after_the_cutoff_reaches_model_inputs(phase, mask_recent
         assert cutoff_item not in main.histories.row(position)
 
 
+@pytest.mark.parametrize("phase", [TUNING, TEST], ids=lambda phase: phase.name)
+def test_training_sequences_hold_the_training_matrix_in_time_order(phase):
+    ratings = random_ratings(seed=4)
+    movie_ids = np.arange(1, 42, dtype=np.int32)
+    phase_split = build_phase_split(ratings, phase, movie_ids, years_for(movie_ids))
+    sequences = phase_split.training_sequences
+    events = event_lookup(ratings)
+
+    assert len(sequences) == phase_split.training_user_ids.size
+    as_matrix = sequences.to_csr(phase_split.n_items)
+    assert (as_matrix != phase_split.training_matrix).nnz == 0
+    for row, user in enumerate(phase_split.training_user_ids):
+        moments = [
+            (events[(int(user), int(phase_split.item_ids[item]))][1], int(item))
+            for item in sequences.row(row)
+        ]
+        assert moments == sorted(moments)
+        assert all(moment < phase.cutoff for moment, _ in moments)
+
+
+def test_to_csr_leaves_the_lists_in_time_order():
+    lists = split.RaggedItems(
+        offsets=np.array([0, 3, 5]), items=np.array([7, 2, 5, 4, 1], dtype=np.int32)
+    )
+    matrix = lists.to_csr(8)
+    assert matrix[0].indices.tolist() == [2, 5, 7]
+    assert lists.items.tolist() == [7, 2, 5, 4, 1]
+
+
+def test_rows_returns_a_run_of_lists_in_order():
+    phase_split = build_phase_split(
+        random_ratings(seed=4),
+        TEST,
+        np.arange(1, 42, dtype=np.int32),
+        years_for(range(1, 42)),
+    )
+    sequences = phase_split.training_sequences
+    part = sequences.rows(2, 5)
+    assert len(part) == 3
+    for offset in range(3):
+        assert part.row(offset).tolist() == sequences.row(2 + offset).tolist()
+
+
 def test_history_keeps_the_last_fifty_with_movie_id_tie_breaks():
     shared_time = at("2021-03-01")
     rows = [(1, movie, 5.0, shared_time) for movie in range(1, 53)]

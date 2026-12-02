@@ -33,6 +33,7 @@ from cinematch_research.bootstrap import paired_difference_ci, percentile_ci
 from cinematch_research.data.split import (
     EvaluationSlice,
     PhaseSplit,
+    RaggedItems,
     SplitInputs,
     build_phase_split,
     load_split_inputs,
@@ -63,9 +64,13 @@ PAIRED_METRICS = ("recall@10", "ndcg@10")
 
 
 class Scorer(Protocol):
-    """Anything that turns a batch of binary history rows into item scores."""
+    """Anything that turns a batch of histories into item scores.
 
-    def score(self, histories: sparse.csr_matrix) -> np.ndarray:
+    Models get binary ``(users, items)`` rows, unless they set
+    ``reads_sequences``, in which case they get the time-ordered lists.
+    """
+
+    def score(self, histories: sparse.csr_matrix | RaggedItems) -> np.ndarray:
         """Return a writable ``(users, items)`` score array."""
 
 
@@ -133,11 +138,19 @@ def rank_slice(
     batch_size: int,
 ) -> np.ndarray:
     """Rank the full catalog for every user in a slice, minus their exclusions."""
-    histories = evaluation.histories.to_csr(n_items)
+    reads_sequences = getattr(model, "reads_sequences", False)
+    histories = (
+        evaluation.histories
+        if reads_sequences
+        else evaluation.histories.to_csr(n_items)
+    )
     ranked = np.full((len(evaluation), top_n), -1, dtype=np.int32)
     for start in range(0, len(evaluation), batch_size):
         stop = min(start + batch_size, len(evaluation))
-        scores = model.score(histories[start:stop])
+        batch = (
+            histories.rows(start, stop) if reads_sequences else histories[start:stop]
+        )
+        scores = model.score(batch)
         offsets = evaluation.exclusions.offsets
         excluded = evaluation.exclusions.items[offsets[start] : offsets[stop]]
         rows = np.repeat(

@@ -215,7 +215,12 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 		messages = append(messages, completion.Message)
 		for i, tc := range calls {
 			if tc.Function.Name == toolPresentPicks {
-				_, span := startToolSpan(ctx, toolPresentPicks, tc.ID)
+				// present_picks is not capped per turn, so only the first calls
+				// are traced. That bounds spans per run for the trace quota.
+				span := trace.SpanFromContext(context.Background())
+				if i < maxToolCallsPerTurn {
+					_, span = startToolSpan(ctx, toolPresentPicks, tc.ID)
+				}
 				message, picks, ungrounded, problem := grounded.resolvePicks(tc.Function.Arguments)
 				span.SetAttributes(attribute.Int("cinematch.picks.count", len(picks)), attribute.Int("cinematch.picks.ungrounded", ungrounded))
 				if len(picks) == 0 {

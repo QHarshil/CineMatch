@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/harshilc/cinematch-backend/db"
@@ -170,4 +171,25 @@ func TestRunMarksTheRunTokenCap(t *testing.T) {
 		}
 	}
 	t.Error("run span has no cinematch.run_token_cap event")
+}
+
+// A completion can hold any number of present_picks calls; only the first
+// maxToolCallsPerTurn are traced.
+func TestRunBoundsPresentPicksSpans(t *testing.T) {
+	rec := telemetrytest.Install(t)
+	catalog := &stubCatalog{hits: []db.SearchHit{hit(oldboy, 0.5)}}
+	flood := llm.Completion{Message: llm.Message{Role: llm.RoleAssistant}, Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}}
+	for i := range 12 {
+		flood.Message.ToolCalls = append(flood.Message.ToolCalls, llm.ToolCall{
+			ID: fmt.Sprintf("p%d", i), Type: "function",
+			Function: llm.FunctionCall{Name: toolPresentPicks, Arguments: `{"message":"Picks.","picks":[{"ref":"t9","reason":"Invented."}]}`},
+		})
+	}
+	model := &scriptedModel{replies: []llm.Completion{toolCall("c1", toolSearchCatalog, `{"query":"revenge"}`), flood}}
+
+	runTraced(t, rec, newTestAgent(model, catalog, &stubTitles{}), request)
+
+	if got := len(rec.Named("execute_tool present_picks")); got != maxToolCallsPerTurn {
+		t.Errorf("present_picks spans = %d, want %d", got, maxToolCallsPerTurn)
+	}
 }

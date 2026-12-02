@@ -43,7 +43,7 @@ Go sends one request per assistant run and waits for one JSON reply.
 }
 ```
 
-- `messages` are exactly what the Go loop sends: the system prompt for today's date, then at most 8 recent turns. The engine sends them to the model unchanged.
+- `messages` are exactly what the Go loop sends: the system prompt for today's date with the person's preference snapshot, then at most 8 recent turns. The engine sends them to the model unchanged.
 - `nudges` are the texts the Go loop uses. The engine sends each at most once per run, as a user message:
   - `finish` when the model answers in text after a tool returned titles;
   - `search` when it answers in text before any tool ran and the text is not a short question or decline. A short question or decline is at most `max_ungrounded_reply` characters and either contains `?` or says it can only help with something to watch.
@@ -79,8 +79,9 @@ Picks accepted by the tool server always win, whatever `kind` says.
 
 - `tools.url` serves MCP over streamable HTTP in stateless mode. Send `Authorization: Bearer <tools.token>` on every request.
 - The token is valid for this run only, and stops working when Go finishes the run. An unknown or expired token is refused with HTTP 401, and the engine should abort.
-- `tools/list` returns the same five tools and raw JSON schemas the Go loop offers the model:
+- `tools/list` returns the same seven tools and raw JSON schemas the Go loop offers the model:
   - `search_catalog`, `find_similar`, `get_taste_profile` and `get_recommendations`;
+  - `get_preferences` and `update_preference`, which have their own caps (2 reads and 4 writes) outside `max_tool_calls_per_run`;
   - `present_picks`, which ends the run.
 
   Pass the schemas to the model as they are. Go parses arguments leniently, accepting quoted numbers and comma-separated genres, so do not validate or coerce them on the engine side.

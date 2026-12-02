@@ -14,6 +14,7 @@ const (
 	EventToolResult = "tool_result"
 	EventPicks      = "picks"
 	EventMessage    = "message"
+	EventPreference = "preference"
 	EventDone       = "done"
 	EventError      = "error"
 )
@@ -82,6 +83,24 @@ type PicksData struct {
 // notice that results came from the fallback path.
 type MessageData struct {
 	Text string `json:"text"`
+}
+
+// PreferenceData reports a facet the run saved, so the person can see what
+// the assistant learned and delete it. Label is built from the vocabulary
+// and catalog titles, never from model text.
+type PreferenceData struct {
+	ID       string `json:"id"`
+	Facet    string `json:"facet"`
+	Value    string `json:"value,omitempty"`
+	MovieID  string `json:"movie_id,omitempty"`
+	Label    string `json:"label"`
+	Polarity string `json:"polarity"`
+	Strength string `json:"strength"`
+	// Scope is "saved" or "session".
+	Scope  string `json:"scope"`
+	Source string `json:"source"`
+	// Status is created, updated or unchanged.
+	Status string `json:"status"`
 }
 
 // ErrorData reports a failure the client should display.

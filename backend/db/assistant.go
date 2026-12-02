@@ -103,6 +103,11 @@ type AssistantRunResult struct {
 	InputTokens       int             `json:"input_tokens"`
 	OutputTokens      int             `json:"output_tokens"`
 	LatencyMS         int             `json:"latency_ms"`
+	// ConversationID and TurnIndex need migration 0017. They are sent only
+	// for clients that send a conversation, so older clients keep working
+	// against an older schema.
+	ConversationID string `json:"conversation_id,omitempty"`
+	TurnIndex      *int   `json:"turn_index,omitempty"`
 }
 
 // FinishAssistantRun records the outcome on a reserved run.

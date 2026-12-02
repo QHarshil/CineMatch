@@ -79,7 +79,14 @@ type Turn struct {
 // Request is one assistant run.
 type Request struct {
 	UserID string
-	Turns  []Turn
+	// RunID is the reserved audit row, recorded on preferences the run saves.
+	RunID string
+	// ConversationID scopes session preferences to one chat. Empty disables
+	// them for clients that send none.
+	ConversationID string
+	// TurnIndex counts the person's earlier messages in this chat.
+	TurnIndex int
+	Turns     []Turn
 	// ModelDisabled skips the LLM, for example once the daily token budget is
 	// spent, and serves search results directly.
 	ModelDisabled bool
@@ -91,12 +98,19 @@ type Agent struct {
 	catalog Catalog
 	titles  TitleStore
 	recs    Recommender
+	prefs   PreferenceStore // nil disables preferences
 	now     func() time.Time
 }
 
 // New returns an agent. A nil model serves search results without the LLM.
 func New(model ChatModel, catalog Catalog, titles TitleStore, recs Recommender) *Agent {
 	return &Agent{model: model, catalog: catalog, titles: titles, recs: recs, now: time.Now}
+}
+
+// WithPreferences lets runs read and save the person's preference facets.
+func (a *Agent) WithPreferences(store PreferenceStore) *Agent {
+	a.prefs = store
+	return a
 }
 
 // NoModel is the ModelName of an agent without a chat model, which answers
@@ -130,6 +144,9 @@ const (
 func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 	run := a.newRun(req, emit)
 	defer run.close()
+	// Loaded before the model checks, so search-only answers also respect
+	// what the person said they avoid.
+	run.loadPreferences(ctx)
 	switch {
 	case a.model == nil:
 		return run.fallback(ctx, noticeOffline)
@@ -138,7 +155,7 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 	}
 
 	run.emit(Event{EventStart, StartData{Model: a.ModelName(), PromptVersion: PromptVersion}})
-	messages := a.conversation(req.Turns)
+	messages := a.conversation(req.Turns, run.snapshot())
 	nudged, searchNudged := false, false
 	lastInput := 0
 
@@ -226,13 +243,14 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 	return run.finishGrounded(ctx, noticeSteps, "")
 }
 
-// conversation builds the model input: instructions, then recent turns.
-func (a *Agent) conversation(turns []Turn) []llm.Message {
+// conversation builds the model input: instructions with the preference
+// snapshot, then recent turns.
+func (a *Agent) conversation(turns []Turn, snapshot string) []llm.Message {
 	if len(turns) > historyTurns {
 		turns = turns[len(turns)-historyTurns:]
 	}
 	messages := make([]llm.Message, 0, len(turns)+1)
-	messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: systemPrompt(a.now())})
+	messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: systemPrompt(a.now()) + snapshot})
 	for _, t := range turns {
 		role := llm.RoleUser
 		if t.Role == assistantTurns {

@@ -26,13 +26,27 @@ import (
 type runState struct {
 	agent  *Agent
 	userID string
+	runID  string
+	// conversationID scopes session preferences; empty for clients that send
+	// none.
+	conversationID string
+	turnIndex      int
 	// query is the latest user message, searched directly when the model is
 	// unavailable.
 	query string
+	// latest is the whole latest user message, which the preference evidence
+	// check reads.
+	latest string
 
 	mu       sync.Mutex
 	grounded *groundingSet
 	out      Outcome
+	// prefs are the person's active facets, loaded once and reloaded after
+	// each write.
+	prefs []db.PreferenceFacet
+	// catalogCalls counts tool calls against maxToolCallsPerRun; preference
+	// tools have their own counts.
+	catalogCalls, prefWrites, prefReads int
 
 	emitMu sync.Mutex
 	closed bool
@@ -40,20 +54,24 @@ type runState struct {
 }
 
 func (a *Agent) newRun(req Request, emit Emitter) *runState {
-	query := ""
+	latest := ""
 	for i := len(req.Turns) - 1; i >= 0; i-- {
 		if req.Turns[i].Role != assistantTurns {
-			query = cleanText(req.Turns[i].Content, 200)
+			latest = req.Turns[i].Content
 			break
 		}
 	}
 	return &runState{
-		agent:    a,
-		userID:   req.UserID,
-		query:    query,
-		grounded: newGroundingSet(),
-		out:      Outcome{Model: a.ModelName(), Engine: EngineGo},
-		sink:     emit,
+		agent:          a,
+		userID:         req.UserID,
+		runID:          req.RunID,
+		conversationID: req.ConversationID,
+		turnIndex:      req.TurnIndex,
+		query:          cleanText(latest, 200),
+		latest:         latest,
+		grounded:       newGroundingSet(),
+		out:            Outcome{Model: a.ModelName(), Engine: EngineGo},
+		sink:           emit,
 	}
 }
 
@@ -130,16 +148,36 @@ func refusedResult(msg string) toolResult {
 	return toolResult{content: encodeForModel(map[string]string{"error": msg})}
 }
 
-// execute runs one read-only tool call and records it. Calls past the run's
-// tool cap, or after the run closed, get an error result without running.
+// Preference tool cap messages.
+const (
+	preferenceWriteCapMessage = "preference limit for this request reached; continue without saving more"
+	preferenceReadCapMessage  = "preferences were already read in this request; use that result"
+)
+
+// execute runs one tool call and records it. Calls past a tool cap, or after
+// the run closed, get an error result without running.
 func (s *runState) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.isClosed() {
 		return refusedResult("this run has finished")
 	}
-	if len(s.out.Steps) >= maxToolCallsPerRun {
-		return refusedResult(toolCapMessage)
+	switch tc.Function.Name {
+	case toolUpdatePreference:
+		if s.prefWrites >= maxPreferenceWrites {
+			return refusedResult(preferenceWriteCapMessage)
+		}
+		s.prefWrites++
+	case toolGetPreferences:
+		if s.prefReads >= maxPreferenceReads {
+			return refusedResult(preferenceReadCapMessage)
+		}
+		s.prefReads++
+	default:
+		if s.catalogCalls >= maxToolCallsPerRun {
+			return refusedResult(toolCapMessage)
+		}
+		s.catalogCalls++
 	}
 
 	name, arguments := tc.Function.Name, tc.Function.Arguments
@@ -157,9 +195,9 @@ func (s *runState) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 	// Tool arguments are model output, so the label and arguments shown in the
 	// trace pass the same guard as replies. Decoded text is checked because
 	// JSON escapes would hide a copied sentence from the raw string.
-	label, shown := labelFor(name, arguments), args
+	label, shown := s.labelFor(name, arguments), args
 	if leaksInstructions(label) || leaksInstructions(argumentText(arguments)) {
-		label, shown = labelFor(name, "{}"), json.RawMessage("{}")
+		label, shown = s.labelFor(name, "{}"), json.RawMessage("{}")
 	}
 	s.emit(Event{EventToolCall, ToolCallData{ID: tc.ID, Tool: name, Label: label, Args: shown}})
 
@@ -179,6 +217,10 @@ func (s *runState) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 		result = s.tasteProfile(toolCtx)
 	case toolGetRecommendations:
 		result = s.recommendations(toolCtx)
+	case toolGetPreferences:
+		result = s.getPreferences()
+	case toolUpdatePreference:
+		result = s.updatePreference(toolCtx, arguments)
 	default:
 		result = errorResult("unknown tool; use one of the tools provided")
 	}
@@ -295,7 +337,12 @@ func (s *runState) fallback(ctx context.Context, notice string) Outcome {
 }
 
 func (s *runState) fallbackLocked(ctx context.Context, notice string) Outcome {
-	result, err := s.agent.catalog.Search(ctx, s.query, fallbackPicks, db.SearchFilters{})
+	rules := s.rules()
+	filters, _ := rules.apply(db.SearchFilters{})
+	result, err := s.agent.catalog.Search(ctx, s.query, rules.fetchLimit(fallbackPicks), filters)
+	if err == nil {
+		result.Hits, _ = rules.withoutAvoided(result.Hits, db.SearchFilters{}, fallbackPicks)
+	}
 	if err != nil || len(result.Hits) == 0 {
 		msg := "Search is unavailable right now. Please try again in a moment."
 		if err == nil {

@@ -292,7 +292,7 @@ Assistant runs can be traced with OpenTelemetry. It is off by default.
   `deploy/cloudrun-backend.sh`. The script enables the Cloud Trace and
   Telemetry APIs and grants the backend's service account
   `roles/telemetry.tracesWriter` on the project. Only reserved assistant runs
-  are traced, at most 34 spans each, so even 1,000 runs a day stay far under
+  are traced, at most 40 spans each, so even 1,000 runs a day stay far under
   Cloud Trace's 2.5 million free spans a month per billing account.
 
 ## Cost protection

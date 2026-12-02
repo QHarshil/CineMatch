@@ -115,3 +115,12 @@ func TestRunGuardsTheToolLabelAndEscapedArguments(t *testing.T) {
 		t.Errorf("tool_call = %+v", call)
 	}
 }
+
+// A reply that names a tool repeats the instructions, whichever tool it is.
+func TestEveryToolNameIsALeakMarker(t *testing.T) {
+	for _, tool := range toolDefinitions {
+		if !leaksInstructions("Next I will call " + tool.Function.Name + " for you.") {
+			t.Errorf("%s is not a leak marker", tool.Function.Name)
+		}
+	}
+}

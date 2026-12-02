@@ -126,6 +126,7 @@ func (r *RemoteRunner) Run(ctx context.Context, req Request, emit Emitter) Outco
 	run := r.agent.newRun(req, emit)
 	run.out.Model, run.out.Engine = r.ModelName(), r.cfg.Engine
 	defer run.close()
+	run.loadPreferences(ctx)
 	if r.cfg.Model == "" {
 		return run.fallback(ctx, noticeOffline)
 	}
@@ -137,7 +138,7 @@ func (r *RemoteRunner) Run(ctx context.Context, req Request, emit Emitter) Outco
 	token, release := r.tools.register(ctx, run, r.cfg.Deadline+toolTimeout)
 	defer release()
 
-	reply, err := r.call(ctx, r.request(req, token))
+	reply, err := r.call(ctx, r.request(req, token, run.snapshot()))
 	if err != nil {
 		if ctx.Err() != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -174,10 +175,11 @@ func (r *RemoteRunner) Run(ctx context.Context, req Request, emit Emitter) Outco
 	}
 }
 
-// request builds what the engine receives: the same dated instructions and
-// trimmed history the Go loop sends, the nudges, and the caps.
-func (r *RemoteRunner) request(req Request, token string) engineRequest {
-	conversation := r.agent.conversation(req.Turns)
+// request builds what the engine receives: the same dated instructions,
+// preference snapshot and trimmed history the Go loop sends, the nudges, and
+// the caps.
+func (r *RemoteRunner) request(req Request, token, snapshot string) engineRequest {
+	conversation := r.agent.conversation(req.Turns, snapshot)
 	messages := make([]engineMessage, 0, len(conversation))
 	for _, m := range conversation {
 		messages = append(messages, engineMessage{Role: m.Role, Content: m.Content})

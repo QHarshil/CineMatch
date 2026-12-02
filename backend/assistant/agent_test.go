@@ -316,7 +316,7 @@ func TestConversationKeepsRecentTurnsAfterInstructions(t *testing.T) {
 	}
 	turns[10].Role = "assistant"
 
-	msgs := newTestAgent(nil, &stubCatalog{}, &stubTitles{}).conversation(turns)
+	msgs := newTestAgent(nil, &stubCatalog{}, &stubTitles{}).conversation(turns, "")
 
 	if len(msgs) != historyTurns+1 || msgs[0].Role != llm.RoleSystem {
 		t.Fatalf("got %d messages", len(msgs))

@@ -106,6 +106,24 @@ func (l AssistantLimits) modelBudgetSpent(u db.AssistantUsage) bool {
 
 type assistantRequestBody struct {
 	Messages []assistant.Turn `json:"messages"`
+	// ConversationID is a random UUID the browser creates per chat. It scopes
+	// session preferences; clients that send none get no session preferences.
+	ConversationID string `json:"conversation_id"`
+}
+
+// maxTurnIndex matches the turn_index check in migration 0017.
+const maxTurnIndex = 999
+
+// turnIndex counts the person's earlier messages in the request, before the
+// history is trimmed, so it keeps growing through a long chat.
+func turnIndex(turns []assistant.Turn) int {
+	n := 0
+	for _, t := range turns {
+		if t.Role == "user" {
+			n++
+		}
+	}
+	return min(max(n-1, 0), maxTurnIndex)
 }
 
 type quotaError struct {
@@ -173,6 +191,12 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if body.ConversationID != "" && !isValidUUID(body.ConversationID) {
+			writeError(w, http.StatusBadRequest, "conversation_id must be a UUID")
+			return
+		}
+		conversationID := strings.ToLower(body.ConversationID)
+		turn := turnIndex(body.Messages)
 
 		dayStart, resetsAt := utcDay(time.Now())
 		dailyRuns := limits.runsFor(r.Context())
@@ -245,9 +269,12 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			))
 		started := time.Now()
 		outcome := runner.Run(ctx, assistant.Request{
-			UserID:        userID,
-			Turns:         turns,
-			ModelDisabled: !reservation.ModelAllowed,
+			UserID:         userID,
+			RunID:          runID,
+			ConversationID: conversationID,
+			TurnIndex:      turn,
+			Turns:          turns,
+			ModelDisabled:  !reservation.ModelAllowed,
 		}, emit)
 		latency := int(time.Since(started).Milliseconds())
 		endRunSpan(span, outcome)
@@ -259,7 +286,11 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 		// The reservation already counts this run; a failed update only loses
 		// the outcome. Write it even if the client disconnected mid-stream.
 		auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(r.Context()), auditWriteTimeout)
-		if err := store.FinishAssistantRun(auditCtx, runID, runResult(outcome, latency)); err != nil {
+		result := runResult(outcome, latency)
+		if conversationID != "" {
+			result.ConversationID, result.TurnIndex = conversationID, &turn
+		}
+		if err := store.FinishAssistantRun(auditCtx, runID, result); err != nil {
 			slog.Error("assistant audit write failed", "run_id", runID, "error", err)
 		}
 		cancelAudit()

@@ -65,8 +65,10 @@ const filterSchema = `"media_type":{"type":"string","enum":["movie","tv"],"descr
 			"max_runtime":{"type":"integer","description":"Maximum minutes (per episode for series), only if asked"},
 			"language":{"type":"string","description":"Original language code such as en or ko, only if asked"}`
 
-// toolDefinitions are read-only: the agent can look things up but cannot
-// change a profile. Likes and dislikes happen only when the person clicks.
+// toolDefinitions can look things up and note preferences, but cannot change
+// a taste profile: likes and dislikes happen only when the person clicks, and
+// preferences never feed the taste vector. update_preference takes only
+// vocabulary values or grounded refs.
 var toolDefinitions = []llm.Tool{
 	function(toolSearchCatalog,
 		"Search the catalog by mood, plot, theme, or title. Returns up to 10 titles with a ref for each.",
@@ -87,6 +89,19 @@ var toolDefinitions = []llm.Tool{
 	function(toolGetRecommendations,
 		"Get this person's personalized ranking from the CineMatch recommender.",
 		`{"type":"object","properties":{}}`),
+	function(toolGetPreferences,
+		"Get the preferences this person stated before: saved ones and ones from this chat.",
+		`{"type":"object","properties":{}}`),
+	function(toolUpdatePreference,
+		"Record a preference the person just stated, such as no horror, only films, or under two hours. Only what they said themselves.",
+		`{"type":"object","properties":{
+			"facet":{"type":"string","enum":["genre","language","era","runtime","rating_floor","media_type","title"]},
+			"value":{"type":"string","description":"genre word (horror), language (korean or ko), era (1990s or pre1970), runtime in minutes (90), rating_floor (7), or media_type (movie or tv). Omit for title"},
+			"ref":{"type":"string","description":"For facet title: a ref such as t2"},
+			"polarity":{"type":"string","enum":["prefer","avoid"]},
+			"strength":{"type":"string","enum":["mild","strong","must"],"description":"must only for always, never, only; strong for a clear like or dislike; else mild"},
+			"scope":{"type":"string","enum":["session","saved"],"description":"saved for a lasting preference (I never watch horror); session for this request only (tonight, something short)"}
+		},"required":["facet","polarity","strength","scope"]}`),
 	function(toolPresentPicks,
 		"Present the final picks. Only refs returned by tools are accepted.",
 		`{"type":"object","properties":{
@@ -306,17 +321,24 @@ func (s *runState) searchCatalog(ctx context.Context, arguments string) toolResu
 		return errorResult("query is required")
 	}
 	filters, notes := args.filters()
-	result, err := s.agent.catalog.Search(ctx, query, args.limit(), filters)
+	rules := s.rules()
+	searchFilters, applied := rules.apply(filters)
+	notes = append(notes, applied...)
+	result, err := s.agent.catalog.Search(ctx, query, rules.fetchLimit(args.limit()), searchFilters)
 	if err != nil {
 		return errorResult("catalog search is unavailable")
 	}
-	views := make([]titleView, 0, len(result.Hits))
-	for _, hit := range result.Hits {
+	hits, removed := rules.withoutAvoided(result.Hits, filters, args.limit())
+	if removed > 0 {
+		notes = append(notes, rules.avoidNote(removed))
+	}
+	views := make([]titleView, 0, len(hits))
+	for _, hit := range hits {
 		ref := g.add(hit.Movie, hit.Similarity, toolSearchCatalog)
 		views = append(views, viewOf(ref, hit.Movie, hit.Similarity))
 	}
 	payload := map[string]any{"results": views}
-	if named := s.namedTitlesOutsideFilters(ctx, query, filters); len(named) > 0 {
+	if named := s.namedTitlesOutsideFilters(ctx, query, searchFilters); len(named) > 0 {
 		payload["named_titles"] = named
 		notes = append(notes, "named_titles match the query by name but fall outside the filters; use their refs with find_similar, never as picks")
 	}
@@ -368,9 +390,16 @@ func (s *runState) findSimilar(ctx context.Context, arguments string) toolResult
 		return errorResult("unknown ref; use a ref from an earlier result, or search for the title first")
 	}
 	filters, notes := args.filters()
-	similar, err := s.agent.titles.SimilarToTitle(ctx, seed.movie.ID, defaultSearchLimit, filters)
+	rules := s.rules()
+	searchFilters, applied := rules.apply(filters)
+	notes = append(notes, applied...)
+	similar, err := s.agent.titles.SimilarToTitle(ctx, seed.movie.ID, rules.fetchLimit(defaultSearchLimit), searchFilters)
 	if err != nil {
 		return errorResult("similarity lookup is unavailable")
+	}
+	similar, removed := rules.withoutAvoided(similar, filters, defaultSearchLimit)
+	if removed > 0 {
+		notes = append(notes, rules.avoidNote(removed))
 	}
 	views := make([]titleView, 0, len(similar))
 	for _, hit := range similar {
@@ -420,7 +449,14 @@ func (s *runState) recommendations(ctx context.Context) toolResult {
 	if err != nil {
 		return errorResult("recommendations are unavailable")
 	}
-	movies = movies[:min(len(movies), maxSearchLimit)]
+	rules := s.rules()
+	kept := make([]db.Movie, 0, maxSearchLimit)
+	for _, m := range movies {
+		if len(kept) < maxSearchLimit && !rules.blocks(m, db.SearchFilters{}) {
+			kept = append(kept, m)
+		}
+	}
+	movies = kept
 	views := make([]titleView, 0, len(movies))
 	for _, m := range movies {
 		ref := g.add(m, nil, toolGetRecommendations)

@@ -118,7 +118,7 @@ func main() {
 		func(ctx context.Context, userID string) ([]db.Movie, string, error) {
 			feed, err := recommendations.Recommend(ctx, userID)
 			return feed.Movies, feed.Source, err
-		}))
+		})).WithPreferences(supabase)
 	var assistantRunner handlers.AssistantRunner = agent
 	var toolsServer *http.Server
 	if engine := os.Getenv("ASSISTANT_ENGINE"); engine == assistant.EngineLangGraph {

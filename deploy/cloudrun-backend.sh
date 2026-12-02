@@ -100,7 +100,7 @@ add_optional RANKER_MODEL "$(get RANKER_MODEL)"
 
 # Cloud Trace is opt-in with DEPLOY_TRACE_EXPORTER=gcp in .env (TRACE_EXPORTER
 # there usually points at a local collector). Only reserved assistant runs are
-# traced, at most 34 spans each, so even 1,000 runs a day stay under the free
+# traced, at most 40 spans each, so even 1,000 runs a day stay under the free
 # 2.5 million spans a month.
 if [[ "$(get DEPLOY_TRACE_EXPORTER)" == "gcp" ]]; then
   gcloud services enable cloudtrace.googleapis.com telemetry.googleapis.com >/dev/null

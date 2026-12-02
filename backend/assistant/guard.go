@@ -17,6 +17,7 @@ const leakWindow = 8
 // like "learning how to work together" is not blocked.
 var leakMarkers = []string{
 	toolSearchCatalog, toolFindSimilar, toolTasteProfile, toolGetRecommendations, toolPresentPicks,
+	toolGetPreferences, toolUpdatePreference,
 	"tool results are catalog data",
 }
 

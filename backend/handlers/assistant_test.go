@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -382,5 +383,41 @@ func TestUsageReportsTheTighterOfAccountAndNetworkLimits(t *testing.T) {
 	}
 	if body.Remaining != 1 {
 		t.Errorf("remaining = %d, want 1 (network limit)", body.Remaining)
+	}
+}
+
+// The conversation scopes session preferences, and the turn index counts the
+// person's messages before the history is trimmed.
+func TestRunAssistantPassesTheConversation(t *testing.T) {
+	var turns []string
+	for i := range 14 {
+		turns = append(turns, fmt.Sprintf(`{"role":"user","content":"turn %d"}`, i), `{"role":"assistant","content":"ok"}`)
+	}
+	turns = append(turns, `{"role":"user","content":"last"}`)
+	body := `{"conversation_id":"6F9619FF-8B86-4D11-B42D-00C04FC964FF","messages":[` + strings.Join(turns, ",") + `]}`
+	runner := &stubRunner{model: "m", outcome: assistant.Outcome{Status: assistant.StatusAnswered}}
+	store := &stubAssistantStore{}
+
+	rec := postAssistant(t, runner, store, body, true)
+
+	done := doneEvent(t, rec.Body.String())
+	if runner.gotReq.ConversationID != "6f9619ff-8b86-4d11-b42d-00c04fc964ff" || runner.gotReq.TurnIndex != 14 || runner.gotReq.RunID != done.RunID {
+		t.Fatalf("request %+v", runner.gotReq)
+	}
+	row := store.finished[done.RunID]
+	if row.ConversationID != runner.gotReq.ConversationID || row.TurnIndex == nil || *row.TurnIndex != 14 {
+		t.Fatalf("audit row conversation %q turn %v", row.ConversationID, row.TurnIndex)
+	}
+
+	runner = &stubRunner{model: "m", outcome: assistant.Outcome{Status: assistant.StatusAnswered}}
+	store = &stubAssistantStore{}
+	rec = postAssistant(t, runner, store, `{"messages":[{"role":"user","content":"hi"}]}`, true)
+	if row := store.finished[doneEvent(t, rec.Body.String()).RunID]; row.ConversationID != "" || row.TurnIndex != nil {
+		t.Fatalf("a request without a conversation wrote %q %v", row.ConversationID, row.TurnIndex)
+	}
+
+	rec = postAssistant(t, &stubRunner{model: "m"}, &stubAssistantStore{}, `{"conversation_id":"chat-1","messages":[{"role":"user","content":"hi"}]}`, true)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("a non-UUID conversation got %d", rec.Code)
 	}
 }

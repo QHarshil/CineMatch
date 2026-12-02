@@ -193,7 +193,7 @@ func TestRemoteRunnerSendsTheGoLoopConversation(t *testing.T) {
 
 	runner.Run(context.Background(), Request{UserID: "user-1", Turns: turns}, func(Event) {})
 
-	want := agent.conversation(turns)
+	want := agent.conversation(turns, "")
 	got := engine.received.Messages
 	if len(got) != len(want) || got[0].Role != llm.RoleSystem || got[0].Content != want[0].Content {
 		t.Fatalf("engine messages differ from the Go loop's: %d vs %d", len(got), len(want))
@@ -217,5 +217,23 @@ func TestRemoteRunnerSkipsTheEngineWhenTheModelIsOff(t *testing.T) {
 
 	if out.Status != StatusFallback || out.Message != noticeBudget || engine.received.Messages != nil {
 		t.Fatalf("budget-off run reached the engine: %+v", out)
+	}
+}
+
+// The engine starts from the same preference snapshot as the Go loop.
+func TestRemoteRunnerSendsThePreferenceSnapshot(t *testing.T) {
+	engine := fakeEngine{reply: `{"kind":"text","text":"Films or series?"}`}
+	engineSrv := engine.serve(t)
+	store := &stubPreferences{facets: []db.PreferenceFacet{saved(facetGenre, "horror", polarityAvoid, strengthStrong)}}
+	agent := newTestAgent(nil, &stubCatalog{}, &stubTitles{}).WithPreferences(store)
+	runner := NewRemoteRunner(agent, NewToolServer(), RemoteConfig{
+		EngineURL: engineSrv.URL, ToolsURL: "http://127.0.0.1:1/mcp", Engine: EngineLangGraph,
+		Model: "test-model", Deadline: time.Second,
+	})
+
+	runner.Run(context.Background(), Request{UserID: "user-1", Turns: []Turn{{Role: "user", Content: "something tense"}}}, func(Event) {})
+
+	if got := engine.received.Messages[0].Content; !strings.Contains(got, "- avoid horror (strong, saved)") {
+		t.Fatalf("engine instructions lack the snapshot:\n%s", got)
 	}
 }

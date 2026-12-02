@@ -1,12 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { supabaseStub } from "@/test/supabase-stub";
 import { arrival, darkSeries } from "@/test/fixtures";
 import { discoverTitles } from "@/lib/api";
 import HomePage from "./page";
 
-vi.mock("@/lib/supabase-server", () => ({
-  createSupabaseServerClient: async () => supabaseStub([arrival, darkSeries]),
+vi.mock("@/lib/supabase-public", () => ({
+  readCatalog: (read: (db: unknown) => Promise<unknown>) => read(supabaseStub([arrival, darkSeries])),
 }));
 
 vi.mock("@/lib/auth-context", () => ({
@@ -36,7 +36,12 @@ describe("HomePage", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/describe a mood/i);
     expect(screen.getByLabelText("Describe what you want to watch")).toBeInTheDocument();
     expect(screen.getByText("Agent eval cases passed")).toBeInTheDocument();
-    expect(screen.getByText(/1\s+Inception\s+cos 0\.52/)).toBeInTheDocument();
+    expect(await screen.findByText(/1\s+Inception\s+cos 0\.52/)).toBeInTheDocument();
+    expect(discoverTitles).toHaveBeenCalledWith(
+      "mind-bending dream heist",
+      { limit: 3 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(screen.getByText("Trending Now")).toBeInTheDocument();
     expect(screen.getAllByText("Arrival").length).toBeGreaterThan(0);
   });
@@ -45,7 +50,9 @@ describe("HomePage", () => {
     vi.mocked(discoverTitles).mockRejectedValue(new Error("unreachable"));
     render(await HomePage());
 
+    await waitFor(() => expect(discoverTitles).toHaveBeenCalled());
     expect(screen.getAllByText(/try any description in the search bar/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/cos 0\./)).not.toBeInTheDocument();
+    expect(screen.getByText("Trending Now")).toBeInTheDocument();
   });
 });

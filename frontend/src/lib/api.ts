@@ -42,10 +42,6 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-export function fetchMovieById(id: string): Promise<Movie> {
-  return apiFetch<Movie>(`/movies/${id}`);
-}
-
 /** Aggregate IMDb / Rotten Tomatoes scores from OMDb (via the Go backend). Either may be null. */
 export interface MovieRatings {
   imdb_rating: number | null;

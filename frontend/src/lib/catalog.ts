@@ -5,7 +5,9 @@ import type { Movie, SimilarTitle } from "@/types/movie";
  * Catalog reads that go straight to Supabase under RLS. Every page and route
  * calls these instead of building queries, so a schema change lands here.
  * Each function takes the client, so server and browser code share them.
- * Reads that fail return empty lists, and pages render their empty states.
+ * Failed reads throw. Client components catch and show their empty states;
+ * prerendered pages let the error through, so a build fails and an ISR
+ * revalidation keeps the last good page.
  */
 
 /** The columns of Movie. The embedding never leaves the database. */
@@ -13,6 +15,9 @@ export const MOVIE_FIELDS =
   "id,tmdb_id,media_type,title,overview,genres,release_year,poster_path,backdrop_path,vote_average,popularity,runtime,original_language";
 
 export type CatalogSort = "popular" | "top_rated" | "newest" | "a_z";
+
+/** Titles per Browse page, shared by the prerendered first page and Load more. */
+export const BROWSE_PAGE_SIZE = 30;
 
 const SORT_COLUMNS: Record<CatalogSort, { column: string; ascending: boolean }> = {
   popular: { column: "popularity", ascending: false },
@@ -26,9 +31,36 @@ export interface BecauseYouLikedSection {
   similarMovies: Movie[];
 }
 
-async function rows<T>(query: PromiseLike<{ data: unknown }>): Promise<T[]> {
-  const { data } = await query;
+async function rows<T>(query: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) throw new Error(`Catalog read failed: ${error.message}`);
   return (data ?? []) as T[];
+}
+
+/** One title by ID, or null when the catalog has no such title. */
+export async function movieById(db: SupabaseClient, id: string): Promise<Movie | null> {
+  const { data, error } = await db.from("movies").select(MOVIE_FIELDS).eq("id", id).maybeSingle();
+  if (error) throw new Error(`Catalog read failed: ${error.message}`);
+  return data as Movie | null;
+}
+
+// PostgREST caps each response, so IDs are read in pages until one comes back empty.
+const ID_PAGE_SIZE = 1000;
+
+/** Every title ID in the catalog, for prerendering one page per title. */
+export async function allTitleIds(db: SupabaseClient): Promise<string[]> {
+  const ids: string[] = [];
+  for (;;) {
+    const page = await rows<{ id: string }>(
+      db
+        .from("movies")
+        .select("id")
+        .order("id")
+        .range(ids.length, ids.length + ID_PAGE_SIZE - 1),
+    );
+    if (page.length === 0) return ids;
+    ids.push(...page.map((row) => row.id));
+  }
 }
 
 export function popularTitles(db: SupabaseClient, limit = 20): Promise<Movie[]> {

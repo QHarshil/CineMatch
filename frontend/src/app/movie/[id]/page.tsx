@@ -1,19 +1,30 @@
 import { notFound } from "next/navigation";
 import Image from "next/image";
-import { fetchMovieById } from "@/lib/api";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { nearestTitles } from "@/lib/catalog";
+import { readCatalog } from "@/lib/supabase-public";
+import { allTitleIds, movieById, nearestTitles } from "@/lib/catalog";
 import { InteractionButtons } from "./interaction-buttons";
 import { ScrollRow } from "@/components/scroll-row";
 import { MovieRatings } from "@/components/movie-ratings";
 import { tmdbImage } from "@/lib/tmdb-image";
 import type { Movie } from "@/types/movie";
 
-export const dynamic = "force-dynamic";
+// Every title is prerendered, and an unknown ID gets the static 404 without
+// running a function. Titles added later appear after the next deploy.
+export const dynamicParams = false;
+export const revalidate = 86400;
 
+export async function generateStaticParams(): Promise<{ id: string }[]> {
+  const ids = await readCatalog(allTitleIds, []);
+  return ids.map((id) => ({ id }));
+}
+
+// A missing row of similar titles still leaves a useful page.
 async function fetchSimilarMovies(movie: Movie): Promise<Movie[]> {
   try {
-    const { neighbors } = await nearestTitles(await createSupabaseServerClient(), movie.id, 15);
+    const { neighbors } = await readCatalog((db) => nearestTitles(db, movie.id, 15), {
+      seedTitle: null,
+      neighbors: [],
+    });
     return neighbors;
   } catch {
     return [];
@@ -30,12 +41,8 @@ function formatRuntime(minutes: number): string {
 export default async function MovieDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  let movie: Movie;
-  try {
-    movie = await fetchMovieById(id);
-  } catch {
-    notFound();
-  }
+  const movie = await readCatalog((db) => movieById(db, id), null);
+  if (!movie) notFound();
 
   const posterUrl = movie.poster_path ? tmdbImage(movie.poster_path) : null;
 

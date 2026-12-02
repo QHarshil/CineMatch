@@ -1,64 +1,19 @@
 import Image from "next/image";
 import Link from "next/link";
-import { createSupabaseServerClient } from "@/lib/supabase-server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { readCatalog } from "@/lib/supabase-public";
 import { LandingHero } from "@/components/landing/hero";
 import { AssistantStory } from "@/components/landing/assistant-story";
 import { MetricsBand, type Metric } from "@/components/landing/metrics-band";
 import { ProductionGrid } from "@/components/landing/production-grid";
+import { DemoTerminal } from "@/components/landing/demo-terminal";
 import { SplitHeading } from "@/components/motion/split-heading";
 import { AGENT_EVAL, RANKER_EVAL, SEARCH_EVAL } from "@/lib/eval-results";
 import { ScrollRow } from "@/components/scroll-row";
-import { CodeTyper } from "@/components/landing/code-typer";
-import { discoverTitles } from "@/lib/api";
 import { catalogCounts, newestTitles, popularTitles, wellRatedTitles } from "@/lib/catalog";
 import { tmdbImage } from "@/lib/tmdb-image";
-import type { Movie, SearchHit } from "@/types/movie";
 
-export const dynamic = "force-dynamic";
-
-// The "see it in action" terminal runs this query against the live API.
-const DEMO_QUERY = "mind-bending dream heist";
-
-type TerminalLine = Parameters<typeof CodeTyper>[0]["lines"][number];
-
-function demoSession(hits: SearchHit[], catalogSize: number): TerminalLine[] {
-  const lines: TerminalLine[] = [
-    [
-      { t: "$ ", k: "punct" },
-      { t: "cinematch ", k: "fn" },
-      { t: "discover ", k: "keyword" },
-      { t: `"${DEMO_QUERY}"`, k: "string" },
-    ],
-    [
-      {
-        t: catalogSize > 0 ? `hybrid retrieval over ${catalogSize.toLocaleString("en-US")} titles` : "hybrid retrieval",
-        k: "comment",
-      },
-    ],
-  ];
-  hits.slice(0, 3).forEach((hit, i) => {
-    const title = hit.title.length > 22 ? `${hit.title.slice(0, 21)}…` : hit.title;
-    lines.push([
-      { t: `${i + 1}  `, k: "punct" },
-      { t: title.padEnd(24), k: "plain" },
-      { t: hit.similarity != null ? `cos ${hit.similarity.toFixed(2)}` : "title match", k: "match" },
-    ]);
-  });
-  return lines;
-}
-
-async function fetchDemoHits(): Promise<SearchHit[]> {
-  try {
-    const { results } = await discoverTitles(
-      DEMO_QUERY,
-      { limit: 3 },
-      { next: { revalidate: 3600 }, signal: AbortSignal.timeout(2500) },
-    );
-    return results;
-  } catch {
-    return [];
-  }
-}
+export const revalidate = 3600;
 
 // Measured results; see src/lib/eval-results.ts for where each comes from.
 const METRICS: Metric[] = [
@@ -102,37 +57,26 @@ const METRICS: Metric[] = [
   },
 ];
 
-async function fetchHomeData() {
-  const supabase = await createSupabaseServerClient();
-
+async function fetchHomeData(db: SupabaseClient) {
   const [trending, topRated, newReleases, counts] = await Promise.all([
-    popularTitles(supabase),
-    wellRatedTitles(supabase),
-    newestTitles(supabase),
-    catalogCounts(supabase),
+    popularTitles(db),
+    wellRatedTitles(db),
+    newestTitles(db),
+    catalogCounts(db),
   ]);
   return { trending, topRated, newReleases, movieCount: counts.movies, seriesCount: counts.series };
 }
 
-export default async function HomePage() {
-  let trending: Movie[] = [];
-  let topRated: Movie[] = [];
-  let newReleases: Movie[] = [];
-  let movieCount = 0;
-  let seriesCount = 0;
+const NO_CATALOG: Awaited<ReturnType<typeof fetchHomeData>> = {
+  trending: [],
+  topRated: [],
+  newReleases: [],
+  movieCount: 0,
+  seriesCount: 0,
+};
 
-  const demoHitsPromise = fetchDemoHits();
-  try {
-    const data = await fetchHomeData();
-    trending = data.trending;
-    topRated = data.topRated;
-    newReleases = data.newReleases;
-    movieCount = data.movieCount;
-    seriesCount = data.seriesCount;
-  } catch {
-    // Supabase unavailable: render the pitch without catalog rows.
-  }
-  const demoHits = await demoHitsPromise;
+export default async function HomePage() {
+  const { trending, topRated, newReleases, movieCount, seriesCount } = await readCatalog(fetchHomeData, NO_CATALOG);
 
   const featured =
     trending.find((m) => m.backdrop_path && m.vote_average >= 7) ??
@@ -154,16 +98,7 @@ export default async function HomePage() {
         </div>
         <div className="relative z-10 mt-6 grid border-t border-border lg:grid-cols-2">
           <div className="border-b border-border p-6 lg:border-b-0 lg:border-r lg:p-8">
-            <CodeTyper
-              filename="cinematch"
-              lines={demoSession(demoHits, movieCount + seriesCount)}
-              result={
-                demoHits.length > 0
-                  ? "live results, ranked by meaning, keywords, and title"
-                  : "try any description in the search bar"
-              }
-              speed={26}
-            />
+            <DemoTerminal catalogSize={movieCount + seriesCount} />
           </div>
           <div className="duotone relative min-h-[300px]">
             {backdropUrl && (

@@ -36,6 +36,10 @@ const nextConfig: NextConfig = {
     imageSizes: TMDB_IMAGE_SIZES,
     deviceSizes: TMDB_DEVICE_SIZES,
   },
+  // Search lives on Browse; the redirect carries ?q= across unchanged.
+  async redirects() {
+    return [{ source: "/search", destination: "/browse", permanent: false }];
+  },
   async headers() {
     return [
       {

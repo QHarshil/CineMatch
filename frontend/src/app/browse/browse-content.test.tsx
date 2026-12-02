@@ -4,9 +4,14 @@ import { supabaseStub } from "@/test/supabase-stub";
 import { arrival, darkSeries } from "@/test/fixtures";
 import { discoverTitles } from "@/lib/api";
 import { BrowseContent } from "./browse-content";
+import BrowsePage from "./page";
 
 vi.mock("@/lib/supabase-browser", () => ({
   createSupabaseBrowserClient: () => supabaseStub([arrival, darkSeries]),
+}));
+
+vi.mock("@/lib/supabase-public", () => ({
+  readCatalog: (read: (db: unknown) => Promise<unknown>) => read(supabaseStub([arrival, darkSeries])),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -16,21 +21,33 @@ vi.mock("@/lib/api", () => ({
   })),
 }));
 
+describe("BrowsePage", () => {
+  it("prerenders the first catalog page", async () => {
+    render(await BrowsePage());
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Browse");
+    expect(screen.getByText("Arrival")).toBeInTheDocument();
+    expect(screen.getByText("Dark")).toBeInTheDocument();
+  });
+});
+
 describe("BrowseContent", () => {
-  it("renders genre chips and the catalog grid", async () => {
-    render(<BrowseContent genres={["Drama", "Mystery"]} searchQuery="" />);
+  it("shows the prerendered titles without searching", () => {
+    render(<BrowseContent genres={["Drama", "Mystery"]} initialTitles={[arrival, darkSeries]} searchQuery="" />);
 
     expect(screen.getByRole("button", { name: "Drama" })).toBeInTheDocument();
-    expect(await screen.findByText("Arrival")).toBeInTheDocument();
+    expect(screen.getByText("Arrival")).toBeInTheDocument();
     expect(screen.getByText("Dark")).toBeInTheDocument();
+    expect(discoverTitles).not.toHaveBeenCalled();
   });
 
   it("runs a natural-language search and says how results matched", async () => {
-    render(<BrowseContent genres={["Drama"]} searchQuery="slow-burn first contact" />);
+    render(<BrowseContent genres={["Drama"]} initialTitles={[darkSeries]} searchQuery="slow-burn first contact" />);
 
     expect(await screen.findByText("Arrival")).toBeInTheDocument();
     expect(screen.getByText("Matched by meaning, keywords, and title")).toBeInTheDocument();
     expect(discoverTitles).toHaveBeenCalledWith("slow-burn first contact", { limit: 40 });
+    expect(screen.queryByText("Dark")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Drama" })).not.toBeInTheDocument();
   });
 });

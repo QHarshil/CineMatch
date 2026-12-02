@@ -48,6 +48,7 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
     >
       <Link
         href={`/movie/${movie.id}`}
+        prefetch={false}
         className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden border border-border bg-muted transition-colors group-hover:border-primary"
       >
         {movie.poster_path ? (
@@ -76,7 +77,7 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
           )}
         </p>
         <h3 className="mt-1 font-heading text-base font-semibold leading-tight text-foreground">
-          <Link href={`/movie/${movie.id}`} className="transition-colors hover:text-primary">
+          <Link href={`/movie/${movie.id}`} prefetch={false} className="transition-colors hover:text-primary">
             {movie.title}
           </Link>
         </h3>

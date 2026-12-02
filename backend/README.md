@@ -19,6 +19,7 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `JWT_SECRET` | yes | - |
 | `RANKER_URL` | no | `http://localhost:8000` |
 | `RANKER_MODEL` | no | `lambdamart-v1`; must match the version of the model the ranker loaded |
+| `RANKER_AUTH` | no | - (empty sends no credentials; `id_token` sends a Google ID token from the Cloud Run metadata server, for an IAM-only ranker) |
 | `PORT` | no | injected by Cloud Run/Render; falls back to `APP_PORT` then `8080` |
 | `APP_PORT` | no | `8080` |
 | `ALLOWED_ORIGINS` | no | `http://localhost:3000` |

@@ -21,19 +21,33 @@ type Client struct {
 	baseURL    string
 	model      string
 	httpClient *http.Client
+	tokens     TokenSource
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithIDTokens sends a bearer token from tokens on every call, for a ranker
+// that only accepts authenticated callers.
+func WithIDTokens(tokens TokenSource) Option {
+	return func(c *Client) { c.tokens = tokens }
 }
 
 // NewClient creates a ranker client pointing at the given base URL (e.g. "http://localhost:8000")
 // that requests model. A 5-second timeout prevents a slow ranker from blocking the entire
 // recommend request.
-func NewClient(baseURL, model string) *Client {
-	return &Client{
+func NewClient(baseURL, model string, opts ...Option) *Client {
+	c := &Client{
 		baseURL: baseURL,
 		model:   model,
 		httpClient: &http.Client{
 			Timeout: 5 * time.Second,
 		},
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // DefaultModel is the ranker model the backend requests unless RANKER_MODEL
@@ -121,6 +135,13 @@ func (c *Client) Rank(
 		return nil, fmt.Errorf("building rank request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.tokens != nil {
+		token, err := c.tokens.Token(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("authenticating to ranker: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

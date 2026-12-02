@@ -49,7 +49,18 @@ func main() {
 	if rankerURL == "" {
 		rankerURL = "http://localhost:8000"
 	}
-	movieRanker := ranker.NewClient(rankerURL, envString("RANKER_MODEL", ranker.DefaultModel))
+	// An IAM-only ranker accepts only callers with a Google ID token for its
+	// URL. RANKER_AUTH=id_token fetches one from the Cloud Run metadata server.
+	var rankerOpts []ranker.Option
+	switch auth := os.Getenv("RANKER_AUTH"); auth {
+	case "":
+	case "id_token":
+		rankerOpts = append(rankerOpts, ranker.WithIDTokens(ranker.NewMetadataIDTokens(rankerURL)))
+	default:
+		slog.Error("RANKER_AUTH must be empty or id_token", "value", auth)
+		os.Exit(1)
+	}
+	movieRanker := ranker.NewClient(rankerURL, envString("RANKER_MODEL", ranker.DefaultModel), rankerOpts...)
 
 	supabase := db.NewSupabaseClient(
 		os.Getenv("SUPABASE_URL"),

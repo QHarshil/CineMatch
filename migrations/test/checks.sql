@@ -196,4 +196,30 @@ begin
   if exists (select 1 from public.assistant_runs where id = rid) then raise exception 'a refused run was recorded'; end if;
 end $$;
 
+-- The time budget: a model run holds its timeout until it finishes, and the
+-- model is refused once another hold no longer fits.
+do $$
+declare
+  uid uuid := '00000000-0000-0000-0000-0000000000b2';
+  since timestamptz := now() - interval '1 day';
+  res record;
+  rid uuid := gen_random_uuid();
+begin
+  select * into res from public.reserve_assistant_run(rid, uid, 'net-b', since, 10, 10, 'req', 'v1', 'm', 'sha', 2, 0, 1000, 100000000, 75000, 1000000000);
+  if not res.model_allowed then raise exception 'run under the time budget refused'; end if;
+  if (select latency_ms from public.assistant_runs where id = rid) <> 75000 then raise exception 'model run did not hold its timeout'; end if;
+  if (select total_ms from public.assistant_usage(uid, 'net-b', since)) <> res.total_ms + 75000 then
+    raise exception 'assistant_usage total_ms disagrees with the reservation';
+  end if;
+
+  -- Today's total is now res.total_ms + 75000. A budget one millisecond short
+  -- of another hold refuses the model; one that fits allows it.
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-b', since, 10, 10, 'req', 'v1', 'm', 'sha', 2, 0, 1000, 100000000, 75000,
+    (select total_ms from public.assistant_usage(uid, 'net-b', since)) + 74999);
+  if res.model_allowed then raise exception 'time budget not applied'; end if;
+  select * into res from public.reserve_assistant_run(gen_random_uuid(), uid, 'net-b', since, 10, 10, 'req', 'v1', 'm', 'sha', 2, 0, 1000, 100000000, 75000,
+    (select total_ms from public.assistant_usage(uid, 'net-b', since)) + 75000);
+  if not res.model_allowed then raise exception 'a run that fits the time budget was refused'; end if;
+end $$;
+
 reset role;

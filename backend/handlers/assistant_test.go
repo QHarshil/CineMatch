@@ -55,7 +55,8 @@ func (s *stubAssistantStore) ReserveAssistantRun(_ context.Context, r db.RunRese
 	}
 	s.reserved = append(s.reserved, r)
 	// Same rule as reserve_assistant_run (migration 0015).
-	modelAllowed := s.usage.TotalRuns < r.GlobalRunLimit && s.usage.TotalTokens+r.TokenHold <= r.GlobalTokenLimit
+	modelAllowed := s.usage.TotalRuns < r.GlobalRunLimit && s.usage.TotalTokens+r.TokenHold <= r.GlobalTokenLimit &&
+		s.usage.TotalMS+r.TimeHoldMS <= r.GlobalMSLimit
 	return db.ReservationResult{Allowed: s.deny == "", Reason: s.deny, ModelAllowed: s.deny == "" && modelAllowed && !s.modelTaken, AssistantUsage: s.usage}, nil
 }
 
@@ -67,7 +68,7 @@ func (s *stubAssistantStore) FinishAssistantRun(_ context.Context, runID string,
 	return s.finishErr
 }
 
-var testLimits = handlers.AssistantLimits{UserDailyRuns: 5, GuestDailyRuns: 2, IPDailyRuns: 10, GlobalDailyRuns: 100, GlobalDailyTokens: 50000, IPHashKey: []byte("test-key")}
+var testLimits = handlers.AssistantLimits{UserDailyRuns: 5, GuestDailyRuns: 2, IPDailyRuns: 10, GlobalDailyRuns: 100, GlobalDailyTokens: 50000, GlobalDailySeconds: 2400, IPHashKey: []byte("test-key")}
 
 type sseEvent struct {
 	name string
@@ -208,7 +209,7 @@ func TestRunAssistantStreamsAndAudits(t *testing.T) {
 }
 
 func TestRunAssistantDisablesTheModelPastTheGlobalBudget(t *testing.T) {
-	for _, usage := range []db.AssistantUsage{{TotalRuns: 100}, {TotalTokens: 50000}} {
+	for _, usage := range []db.AssistantUsage{{TotalRuns: 100}, {TotalTokens: 50000}, {TotalMS: 2_400_000 - 74_999}} {
 		runner := &stubRunner{model: "qwen3:8b", outcome: assistant.Outcome{Status: assistant.StatusFallback}}
 		postAssistant(t, runner, &stubAssistantStore{usage: usage}, `{"messages":[{"role":"user","content":"hi"}]}`, true)
 		if !runner.gotReq.ModelDisabled {
@@ -226,7 +227,8 @@ func TestRunAssistantFollowsTheReservationsModelDecision(t *testing.T) {
 	if !runner.gotReq.ModelDisabled {
 		t.Error("the model ran although the reservation refused it")
 	}
-	if len(store.reserved) != 1 || store.reserved[0].GlobalRunLimit != 100 || store.reserved[0].GlobalTokenLimit != 50000 {
+	if len(store.reserved) != 1 || store.reserved[0].GlobalRunLimit != 100 || store.reserved[0].GlobalTokenLimit != 50000 ||
+		store.reserved[0].GlobalMSLimit != 2_400_000 || store.reserved[0].TimeHoldMS != 75_000 {
 		t.Errorf("reservation = %+v, want the global caps passed to the database", store.reserved)
 	}
 }
@@ -259,6 +261,8 @@ func TestGetAssistantUsage(t *testing.T) {
 		{name: "fresh day", model: "qwen3:8b", wantRemaining: 5, wantModel: true},
 		{name: "partly used", model: "qwen3:8b", usage: db.AssistantUsage{UserRuns: 3}, wantRemaining: 2, wantModel: true},
 		{name: "global budget spent", model: "qwen3:8b", usage: db.AssistantUsage{TotalTokens: 60000}, wantRemaining: 5, wantModel: false},
+		{name: "daily time budget spent", model: "qwen3:8b", usage: db.AssistantUsage{TotalMS: 2_400_000 - 74_999}, wantRemaining: 5, wantModel: false},
+		{name: "room for one more timeout", model: "qwen3:8b", usage: db.AssistantUsage{TotalMS: 2_400_000 - 75_000}, wantRemaining: 5, wantModel: true},
 		{name: "no model configured", model: assistant.NoModel, wantRemaining: 5, wantModel: false},
 	}
 	for _, tc := range tests {

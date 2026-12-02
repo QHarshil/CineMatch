@@ -16,6 +16,9 @@ type AssistantUsage struct {
 	IPRuns      int `json:"ip_runs"`
 	TotalRuns   int `json:"total_runs"`
 	TotalTokens int `json:"total_tokens"`
+	// TotalMS is the summed duration of today's runs, counting each run in
+	// flight at its timeout.
+	TotalMS int `json:"total_ms"`
 }
 
 // RunReservation starts an audited run if the caller is under its limits.
@@ -39,6 +42,11 @@ type RunReservation struct {
 	// concurrent runs cannot all pass the check.
 	GlobalRunLimit   int
 	GlobalTokenLimit int
+	// TimeHoldMS counts a model run at its timeout until it finishes, and
+	// GlobalMSLimit caps the day's summed run time. Cloud Run bills a stream
+	// for its whole duration, so this bounds CPU time when the provider is slow.
+	TimeHoldMS    int
+	GlobalMSLimit int
 }
 
 // ReservationResult says whether the run may start, whether it may call the
@@ -71,6 +79,8 @@ func (c *SupabaseClient) ReserveAssistantRun(ctx context.Context, r RunReservati
 		// Requires migration 0015; an older function rejects these arguments.
 		"p_global_run_limit":   r.GlobalRunLimit,
 		"p_global_token_limit": r.GlobalTokenLimit,
+		"p_time_hold_ms":       r.TimeHoldMS,
+		"p_global_ms_limit":    r.GlobalMSLimit,
 	}
 	var rows []ReservationResult
 	if err := c.CallRPC(ctx, "reserve_assistant_run", payload, &rows); err != nil {

@@ -60,6 +60,9 @@ type AssistantLimits struct {
 	IPDailyRuns       int
 	GlobalDailyRuns   int
 	GlobalDailyTokens int
+	// GlobalDailySeconds caps the summed duration of the day's runs, which
+	// Cloud Run bills as CPU time while each stream is open.
+	GlobalDailySeconds int
 	// IPHashKey keys the HMAC of client IPs; the audit log stores only the hash.
 	IPHashKey []byte
 }
@@ -86,9 +89,12 @@ func (l AssistantLimits) runsFor(ctx context.Context) int {
 }
 
 // modelBudgetSpent mirrors the reservation's rule for the usage endpoint: the
-// model is available while a run is left and a full run's tokens still fit.
+// model is available while a run is left and a full run's tokens and timeout
+// still fit.
 func (l AssistantLimits) modelBudgetSpent(u db.AssistantUsage) bool {
-	return u.TotalRuns >= l.GlobalDailyRuns || u.TotalTokens+assistant.MaxRunTokens > l.GlobalDailyTokens
+	return u.TotalRuns >= l.GlobalDailyRuns ||
+		u.TotalTokens+assistant.MaxRunTokens > l.GlobalDailyTokens ||
+		u.TotalMS+int(assistantRunTimeout.Milliseconds()) > l.GlobalDailySeconds*1000
 }
 
 type assistantRequestBody struct {
@@ -153,6 +159,8 @@ func RunAssistant(runner AssistantRunner, store AssistantStore, limits Assistant
 			TokenHold:        assistant.MaxRunTokens,
 			GlobalRunLimit:   limits.GlobalDailyRuns,
 			GlobalTokenLimit: limits.GlobalDailyTokens,
+			TimeHoldMS:       int(assistantRunTimeout.Milliseconds()),
+			GlobalMSLimit:    limits.GlobalDailySeconds * 1000,
 		})
 		if err != nil {
 			slog.Error("assistant run reservation failed", "error", err)

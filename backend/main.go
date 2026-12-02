@@ -118,7 +118,10 @@ func main() {
 		IPDailyRuns:       envInt("ASSISTANT_IP_DAILY_RUNS", 20),
 		GlobalDailyRuns:   envInt("ASSISTANT_DAILY_RUNS", 1000),
 		GlobalDailyTokens: envInt("ASSISTANT_DAILY_TOKENS", 2_000_000),
-		IPHashKey:         ipHashKey(jwtSecret),
+		// 40 minutes of open streams a day. Cloud Run's free tier is about
+		// 6,000 vCPU-seconds a day, and the rest of the API needs a share.
+		GlobalDailySeconds: envInt("ASSISTANT_DAILY_SECONDS", 2400),
+		IPHashKey:          ipHashKey(jwtSecret),
 	}
 
 	r := chi.NewRouter()

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/harshilc/cinematch-backend/db"
+	"github.com/harshilc/cinematch-backend/middleware"
 )
 
 const (
@@ -43,6 +44,7 @@ func SearchMovies(querier DBQuerier, cache PopularCache) http.HandlerFunc {
 		if err != nil {
 			slog.Warn("supabase unreachable for search, falling back to cache filter", "error", err)
 			if cached := cache.Get(); cached != nil {
+				middleware.SkipPublicCache(w)
 				writeJSON(w, http.StatusOK, filterCachedMovies(cached, q, limit))
 				return
 			}

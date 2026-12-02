@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/harshilc/cinematch-backend/middleware"
 	"github.com/harshilc/cinematch-backend/omdb"
 )
 
@@ -43,6 +44,7 @@ func GetMovieRatings(querier DBQuerier, fetcher RatingsFetcher, cache RatingsCac
 
 		// No OMDb key configured.
 		if fetcher == nil {
+			middleware.SkipPublicCache(w)
 			writeJSON(w, http.StatusOK, omdb.Ratings{})
 			return
 		}
@@ -66,6 +68,7 @@ func GetMovieRatings(querier DBQuerier, fetcher RatingsFetcher, cache RatingsCac
 			if !errors.Is(err, omdb.ErrPaused) {
 				slog.Warn("omdb fetch failed", "movie_id", id, "error", err)
 			}
+			middleware.SkipPublicCache(w)
 			writeJSON(w, http.StatusOK, omdb.Ratings{})
 			return
 		}

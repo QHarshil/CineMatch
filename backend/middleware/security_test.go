@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSecurityHeaders(t *testing.T) {
@@ -73,5 +74,55 @@ func TestRequireJSONContentType_SkipsGET(t *testing.T) {
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+}
+
+// wrappingWriter stands in for a middleware writer between PublicCache and
+// the handler, such as chi's WrapResponseWriter.
+type wrappingWriter struct{ http.ResponseWriter }
+
+func (w wrappingWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestPublicCache(t *testing.T) {
+	const public = "public, max-age=60, s-maxage=300"
+	tests := []struct {
+		name    string
+		method  string
+		handler http.HandlerFunc
+		want    string
+	}{
+		{name: "a 200 is cacheable", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}, want: public},
+		{name: "an implicit 200 is cacheable", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("{}"))
+		}, want: public},
+		{name: "a 404 stays no-store", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}, want: "no-store"},
+		{name: "a 500 stays no-store", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}, want: "no-store"},
+		{name: "a skipped fallback stays no-store", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			SkipPublicCache(w)
+			w.WriteHeader(http.StatusOK)
+		}, want: "no-store"},
+		{name: "skip reaches through wrapping writers", method: http.MethodGet, handler: func(w http.ResponseWriter, _ *http.Request) {
+			SkipPublicCache(wrappingWriter{w})
+			_, _ = w.Write([]byte("{}"))
+		}, want: "no-store"},
+		{name: "a POST is not marked", method: http.MethodPost, handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}, want: "no-store"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := SecurityHeaders()(PublicCache(time.Minute, 5*time.Minute)(tc.handler))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(tc.method, "/movies", nil))
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

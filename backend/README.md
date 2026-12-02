@@ -247,7 +247,7 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 4. `RateLimiter` - global 60 req/min per IP
 5. `StructuredLogger` - JSON log per request: method, path, status, latency_ms, bytes, request_id, remote_addr
 6. `Recoverer` - catches panics so one bad request doesn't crash the server
-7. `SecurityHeaders` - X-Content-Type-Options nosniff, X-Frame-Options DENY, Cache-Control no-store
+7. `SecurityHeaders` - X-Content-Type-Options nosniff, X-Frame-Options DENY, Cache-Control no-store. The public catalog routes add `PublicCache`, which marks a 200 `public` with an `s-maxage` the edge Worker uses as its TTL: 5 minutes for `/movies`, `/search` and `/discover`, an hour for a title, a day for its ratings. Errors and cache fallbacks stay `no-store`
 8. `RequireJSONContentType` - rejects POST/PUT/PATCH without `application/json` (415)
 9. `MaxBodySize` - rejects request bodies over 10KB (413)
 

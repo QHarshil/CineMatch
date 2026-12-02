@@ -144,12 +144,15 @@ func main() {
 
 	r.Get("/health", handlers.Health(bootTime))
 
-	// Public endpoints: no auth required.
-	r.Get("/movies", handlers.ListMovies(supabase, popularCache))
-	r.Get("/movies/{id}", handlers.GetMovieByID(supabase))
-	r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(supabase, ratingsFetcher, ratingsCache))
-	r.With(custommw.SearchRateLimiter()).Get("/search", handlers.SearchMovies(supabase, popularCache))
-	r.With(custommw.SearchRateLimiter()).Get("/discover", handlers.DiscoverTitles(titleSearch, popularCache))
+	// Public endpoints: no auth required. Their bodies do not depend on the
+	// caller, so a 200 may be cached by browsers for a minute and by the edge
+	// Worker for s-maxage. The catalog changes once a day.
+	shortCache := custommw.PublicCache(time.Minute, 5*time.Minute)
+	r.With(shortCache).Get("/movies", handlers.ListMovies(supabase, popularCache))
+	r.With(custommw.PublicCache(time.Minute, time.Hour)).Get("/movies/{id}", handlers.GetMovieByID(supabase))
+	r.With(custommw.PublicCache(time.Hour, 24*time.Hour)).Get("/movies/{id}/ratings", handlers.GetMovieRatings(supabase, ratingsFetcher, ratingsCache))
+	r.With(custommw.SearchRateLimiter(), shortCache).Get("/search", handlers.SearchMovies(supabase, popularCache))
+	r.With(custommw.SearchRateLimiter(), shortCache).Get("/discover", handlers.DiscoverTitles(titleSearch, popularCache))
 
 	// Authenticated endpoints: require a valid Supabase JWT.
 	// jwtSecret is captured once at startup so every request avoids an os.Getenv call.

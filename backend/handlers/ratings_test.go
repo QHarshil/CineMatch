@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/handlers"
+	"github.com/harshilc/cinematch-backend/middleware"
 	"github.com/harshilc/cinematch-backend/omdb"
 )
 
@@ -183,6 +184,39 @@ func TestGetMovieRatingsCachesFailedLookups(t *testing.T) {
 			}
 			if _, cached := cache.Get(validID); cached != tc.wantCached {
 				t.Errorf("cached = %v, want %v", cached, tc.wantCached)
+			}
+		})
+	}
+}
+
+// A degraded answer must not be cached for a day at the edge.
+func TestGetMovieRatingsCachesOnlyRealAnswers(t *testing.T) {
+	validID := "11111111-1111-1111-1111-111111111111"
+	imdb := 8.1
+	tests := []struct {
+		name    string
+		fetcher handlers.RatingsFetcher
+		want    string
+	}{
+		{name: "omdb answer is public", fetcher: &stubFetcher{ratings: &omdb.Ratings{IMDb: &imdb}}, want: "public, max-age=3600, s-maxage=86400"},
+		{name: "omdb failure is not cached", fetcher: &stubFetcher{err: errors.New("omdb down")}, want: "no-store"},
+		{name: "missing key is not cached", fetcher: nil, want: "no-store"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &stubQuerier{
+				getMovieByIDFunc: func(_ context.Context, _ string) (*db.Movie, error) {
+					return &db.Movie{ID: validID, Title: "Heat", ReleaseYear: 1995}, nil
+				},
+			}
+			r := chi.NewRouter()
+			r.Use(middleware.SecurityHeaders())
+			r.With(middleware.PublicCache(time.Hour, 24*time.Hour)).
+				Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, tc.fetcher, omdb.NewCache(time.Hour, time.Minute)))
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil))
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.want)
 			}
 		})
 	}

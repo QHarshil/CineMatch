@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/harshilc/cinematch-backend/db"
+	"github.com/harshilc/cinematch-backend/middleware"
 )
 
 // PopularCache provides cached popular movies for graceful degradation.
@@ -35,6 +36,7 @@ func ListMovies(querier DBQuerier, cache PopularCache) http.HandlerFunc {
 		if err != nil {
 			slog.Warn("supabase unreachable for ListMovies, serving cached popular movies", "error", err)
 			if cached := cache.Get(); cached != nil {
+				middleware.SkipPublicCache(w)
 				end := limit
 				if end > len(cached) {
 					end = len(cached)

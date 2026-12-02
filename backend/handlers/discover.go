@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/harshilc/cinematch-backend/db"
+	"github.com/harshilc/cinematch-backend/middleware"
 	"github.com/harshilc/cinematch-backend/search"
 )
 
@@ -65,6 +66,7 @@ func DiscoverTitles(titles TitleSearch, cache PopularCache) http.HandlerFunc {
 		if err != nil {
 			slog.Warn("hybrid search failed, serving cached title matches", "error", err)
 			if cached := cache.Get(); cached != nil {
+				middleware.SkipPublicCache(w)
 				writeJSON(w, http.StatusOK, discoverResponse{
 					Results:   cachedHits(filterCachedMovies(cached, q, limit)),
 					Retrieval: retrievalCached,

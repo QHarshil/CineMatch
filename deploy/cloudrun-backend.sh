@@ -98,6 +98,19 @@ add_optional EMBED_DAILY_LIMIT "$(get EMBED_DAILY_LIMIT)"
 add_optional EMBED_MODEL "$(get EMBED_MODEL)"
 add_optional RANKER_MODEL "$(get RANKER_MODEL)"
 
+# Cloud Trace is opt-in with DEPLOY_TRACE_EXPORTER=gcp in .env (TRACE_EXPORTER
+# there usually points at a local collector). Only reserved assistant runs are
+# traced, at most 34 spans each, so even 1,000 runs a day stay under the free
+# 2.5 million spans a month.
+if [[ "$(get DEPLOY_TRACE_EXPORTER)" == "gcp" ]]; then
+  gcloud services enable cloudtrace.googleapis.com telemetry.googleapis.com >/dev/null
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member "serviceAccount:$BACKEND_SA" \
+    --role roles/telemetry.tracesWriter --condition=None >/dev/null
+  add_env TRACE_EXPORTER gcp
+  add_env GOOGLE_CLOUD_PROJECT "$PROJECT_ID"
+fi
+
 # The Worker already sends traffic here, so it is granted before public access
 # is removed and keeps working while the new revision builds.
 grant_invoker cinematch-backend "$REGION" "$EDGE_SA"

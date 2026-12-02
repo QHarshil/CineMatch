@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Runtime identities for the Cloud Run services. None has a project-level
-# role; each holds only run.invoker on the service it calls. The services
-# used to run as the default compute account, which has roles/editor on the
-# whole project.
+# Runtime identities for the Cloud Run services. Each holds run.invoker only
+# on the service it calls. The one project-level role is
+# roles/telemetry.tracesWriter on the backend, granted only when Cloud Trace
+# is turned on. The services used to run as the default compute account,
+# which has roles/editor on the whole project.
 #
 #   cinematch-backend  runs the Go API; may invoke the ranker
 #   cinematch-ranker   runs the ranker; calls nothing

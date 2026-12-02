@@ -278,6 +278,20 @@ minutes. The ranker is private, so it warms on the first recommendation. Do not 
 `--min-instances 1`: a pinned warm instance is billed and would leave the free
 tier.
 
+## Tracing
+
+Assistant runs can be traced with OpenTelemetry. It is off by default.
+
+- **Locally:** `docker compose -f deploy/otel/compose.yaml up -d`, then run the
+  backend with `TRACE_EXPORTER=otlp`. Jaeger is at http://localhost:16686, and
+  raw spans land in `deploy/otel/out/traces.jsonl`.
+- **Production:** set `DEPLOY_TRACE_EXPORTER=gcp` in `.env` and rerun
+  `deploy/cloudrun-backend.sh`. The script enables the Cloud Trace and
+  Telemetry APIs and grants the backend's service account
+  `roles/telemetry.tracesWriter` on the project. Only reserved assistant runs
+  are traced, at most 34 spans each, so even 1,000 runs a day stay far under
+  Cloud Trace's 2.5 million free spans a month per billing account.
+
 ## Cost protection
 
 Cloud Run bills pay-as-you-go with no built-in hard cap, so the deploy commands

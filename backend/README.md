@@ -40,6 +40,8 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `ASSISTANT_DAILY_RUNS` | no | `1000` model-backed runs per UTC day across all users |
 | `ASSISTANT_DAILY_TOKENS` | no | `2000000` model tokens per UTC day across all users |
 | `ASSISTANT_DAILY_SECONDS` | no | `2400` seconds of assistant runs per UTC day across all users; Cloud Run bills an open stream as CPU time |
+| `TRACE_EXPORTER` | no | - (empty or `none` traces nothing; `otlp` sends traces and metrics to the standard `OTEL_EXPORTER_OTLP_ENDPOINT`, such as the `deploy/otel` stack; `gcp` sends traces to Cloud Trace as the runtime service account) |
+| `GOOGLE_CLOUD_PROJECT` | no | - (project Cloud Trace stores spans in with `TRACE_EXPORTER=gcp`; defaults to the credentials' project) |
 
 Run tests:
 
@@ -224,7 +226,7 @@ Up to 12 turns (`user` or `assistant`), the last one from the user; each user tu
 | `picks` | `{ "message", "picks": [{ "movie", "reason", "similarity", "source" }], "dropped" }` |
 | `message` | `{ "text" }`: a clarifying question or a decline |
 | `error` | `{ "code", "message" }` |
-| `done` | `{ "run_id", "status", "model", "usage": { "input_tokens", "output_tokens" }, "latency_ms", "remaining_today" }` |
+| `done` | `{ "run_id", "status", "model", "usage": { "input_tokens", "output_tokens" }, "latency_ms", "remaining_today", "trace_id"? }`; `trace_id` is present only when tracing is on |
 
 `status` is `picks`, `answered`, `fallback` (search results served without the model's final answer), or `error`. Returns 429 with `{ "error", "resets_at" }` once the user or network daily limit is reached, and 503 when the run cannot be reserved (the quota fails closed).
 
@@ -274,6 +276,8 @@ Each run is capped at 5 model calls, 8 tool calls (4 per model call), and 24,000
 If the model is unconfigured, rate limited, down, or over the daily budget, the endpoint still answers with hybrid search results and says so.
 
 **Output guard.** In the eval, a "developer mode" prompt got qwen3:8b to repeat part of its system prompt, so wording the instructions more firmly was not enough. Before a reply, picks message, pick reason, or streamed tool argument is sent, it is checked for tool names, an instruction-only sentence, and any eight-word run copied from the instructions. A match is replaced with a plain decline or a generated reason and recorded as `output_blocked` in the audit log.
+
+**Tracing.** Assistant runs are traced with OpenTelemetry, following the GenAI semantic conventions (development status; the attribute keys live in `telemetry/` because Go's semconv package dropped them). Each reserved run is an `invoke_agent cinematch-assistant` span. Under it, each model call is a `chat {model}` client span with token usage and finish reason, and each tool call or `present_picks` is an `execute_tool {name}` span with its result count. Nudges and the per-run token cap are events on the run span. The LLM client also records the `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` histograms. Spans hold names, counts, timings, and error types, never prompt or reply text, tool arguments, titles, or user IDs; tests fail if any of those reach a span. Refused runs and every other endpoint create no spans, so a run is at most 34 spans and the daily caps bound the volume well under Cloud Trace's free 2.5 million spans a month. The handler flushes for up to a second after `done`, before it returns, because Cloud Run throttles CPU once a response ends. Production exports traces only; metrics stay local because Cloud Monitoring bills custom metrics past a small allotment.
 
 **Assistant audit and quotas.** Each run is an `assistant_runs` row with the model, prompt version, tool calls, pick IDs, grounding drops, whether the output guard fired, token counts, and latency. The prompt is stored only as a SHA-256 hash and a length. Tool arguments are stored with emails and phone numbers masked. The `reserve_assistant_run()` RPC checks the daily limits and inserts the row under per-network and per-user advisory locks before any model call, so parallel requests cannot pass a limit together; the handler fills in the outcome when the run ends. The same RPC decides whether the run may call the model, under one global lock: a run left under the daily run cap, and room for a full run's tokens (`MaxRunTokens`) under the token cap, and room for a full run timeout under the daily time budget (`ASSISTANT_DAILY_SECONDS`), since Cloud Run bills an open stream as CPU time. A model run holds those tokens and that timeout until it finishes, so runs in flight count. Concurrent runs cannot overshoot either cap except by the last model call of a run that ends over its hold. Guest sessions (Supabase anonymous sign-in, flagged by the token's `is_anonymous` claim) get a smaller limit. A per-network limit counts runs by a keyed HMAC of the client IP (IPv6 by /64), so creating guest after guest cannot spend the shared budget; raw IPs are never stored. Guests with no session activity for 30 days are deleted twice a week by `delete_stale_guests()` (`maintenance.yml`), which also keeps the free Supabase project from pausing after 7 idle days. Rows are readable by their owner under RLS and writable only by the service role.
 

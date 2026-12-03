@@ -48,7 +48,6 @@ and policy checks see exactly the calls the loop made.
   "terminal_tool": "recommend",
   "search_tools": ["search_catalog", "get_metadata"],
   "turns": [
-    {"role": "assistant", "content": "Hi! I can help you find a movie to watch. ..."},
     {"role": "user", "content": "Something light for a family night"}
   ],
   "facets": [
@@ -70,6 +69,10 @@ and policy checks see exactly the calls the loop made.
   latest message. It holds no tool calls or results: CineMatch sends text
   history only, so the loop searches again in each turn. Each bridge keeps
   the last 8 turns, as `historyTurns` in `backend/assistant/agent.go` does.
+- `turns` starts with the user's first message. The Orchestrator's fixed
+  opening greeting is left out, as CineMatch's chat opens with no assistant
+  turn. Kept in, it would read as a question the assistant just asked, and
+  the clarify policy never asks twice in a row.
 - `search_tools` are the calls that count as a search for the clarify
   policy's timing.
 - `facets` are what the clarify policy may ask about. A value with no entry

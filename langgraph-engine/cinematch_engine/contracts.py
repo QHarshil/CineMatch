@@ -156,8 +156,9 @@ class RoundReply:
 
 class ModelError(Exception):
     """A model call failed. code is "rate_limited" for HTTP 429,
-    "http_<status>" for another non-200 status, "timeout", or "bad_response"
-    when the body is not a usable completion. The run then replies ERROR with
+    "http_<status>" for another non-200 status, "timeout", "request_failed"
+    when the provider could not be reached, or "bad_response" when the body is
+    not a usable completion. The run then replies ERROR with
     this code; the call is never retried."""
 
     def __init__(self, code: str) -> None:

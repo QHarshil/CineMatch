@@ -171,7 +171,9 @@ func mapCandidates(candidates []db.MovieCandidate) []candidateMovie {
 			VoteAverage: c.VoteAverage,
 			Popularity:  c.Popularity,
 			Runtime:     c.Runtime,
-			Similarity:  c.Similarity,
+			// pgvector's cosine runs from -1 to 1 and the ranker accepts 0 to
+			// 1, so one negative value would fail the whole request.
+			Similarity: min(max(c.Similarity, 0), 1),
 		}
 	}
 	return out

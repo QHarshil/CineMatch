@@ -154,3 +154,35 @@ func TestClientRank(t *testing.T) {
 		}
 	})
 }
+
+func TestClientRankClampsSimilarityToTheRankerRange(t *testing.T) {
+	var sent []float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Candidates []struct {
+				Similarity float64 `json:"similarity"`
+			} `json:"candidates"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatalf("decoding request body: %v", err)
+		}
+		for _, c := range body.Candidates {
+			sent = append(sent, c.Similarity)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ranked": [], "model_version": "lambdamart-v1"}`))
+	}))
+	defer srv.Close()
+
+	candidates := []db.MovieCandidate{
+		{Movie: db.Movie{ID: "a"}, Similarity: -0.2},
+		{Movie: db.Movie{ID: "b"}, Similarity: 0.4},
+		{Movie: db.Movie{ID: "c"}, Similarity: 1.0000002},
+	}
+	if _, err := ranker.NewClient(srv.URL, "lambdamart-v1").Rank(context.Background(), candidates, 3, ranker.UserContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 3 || sent[0] != 0 || sent[1] != 0.4 || sent[2] != 1 {
+		t.Fatalf("sent similarities %v, want [0 0.4 1]", sent)
+	}
+}

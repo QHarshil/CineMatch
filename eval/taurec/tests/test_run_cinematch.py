@@ -17,14 +17,19 @@ import run_cinematch
 import tau_rec.agents.litellm_agent
 from fakes import FakeToolKit, ScriptedBridge, ScriptedUser, search_result
 from run_cinematch import (
+    ARMS,
     ASK_POLICY,
+    BRIDGE_LIMITS,
     REPO_ROOT,
     TAUREC_DIR,
     BridgeSpec,
     RunConfig,
     Runner,
     bridge_spec,
+    limits_for,
+    parse_args,
     require_loopback,
+    run_manifest,
     select_tasks,
     summarize,
 )
@@ -230,7 +235,70 @@ def test_bridge_commands_per_arm() -> None:
         "cinematch_engine.harness",
     ]
     assert langgraph.cwd == REPO_ROOT / "langgraph-engine"
+    # go-prod differs from go only in the limits its run messages leave out.
+    assert bridge_spec("go-prod", agent_base_url=AGENT_URL) == go
     assert bridge_spec("stock", agent_base_url=AGENT_URL) is None
+
+
+def test_limits_on_every_bridge_arm_but_go_prod() -> None:
+    assert BRIDGE_LIMITS == {"model_calls": 12, "tool_calls": 24, "tokens": 96000}
+    with_limits = [arm for arm in ARMS if limits_for(arm) is not None]
+    assert with_limits == ["go", "go-policy", "go-ask", "langgraph"]
+    assert all(limits_for(arm) == BRIDGE_LIMITS for arm in with_limits)
+    assert limits_for("go-prod") is None and limits_for("stock") is None
+
+
+@pytest.mark.parametrize("arm", ["go", "go-prod", "go-policy", "go-ask", "langgraph"])
+def test_run_messages_carry_the_arm_limits(
+    scripted_bridge: ScriptedBridge, catalog: Catalog, tmp_path: Path, arm: str
+) -> None:
+    script = {
+        "default": [
+            {"call": {"name": "recommend", "arguments": {"item_id": None}}},
+            {"done": {"kind": "terminal"}},
+        ]
+    }
+    config = RunConfig(
+        arm=arm,
+        tasks=[task("task_a", "Comedy")],
+        trials=1,
+        out_dir=tmp_path / "out",
+        bridge=BridgeSpec(scripted_bridge.command(script), tmp_path),
+        limits=limits_for(arm),
+        read_timeout_s=10,
+    )
+    runner = Runner(
+        config,
+        catalog,
+        POLICY_TEXT,
+        simulator_factory=lambda t, n: ScriptedUser(["Something to watch"]),
+        toolkit_factory=lambda t: FakeToolKit({"recommend": "{}"}),
+    )
+    asyncio.run(runner.run())
+    [run] = [
+        r["message"]
+        for r in scripted_bridge.received()
+        if r["message"]["type"] == "run"
+    ]
+    if arm == "go-prod":
+        assert "limits" not in run
+    else:
+        assert run["limits"] == BRIDGE_LIMITS
+
+
+@pytest.mark.parametrize(
+    ("arm", "limits"),
+    [
+        ("go", BRIDGE_LIMITS),
+        ("langgraph", BRIDGE_LIMITS),
+        ("go-prod", None),
+        ("stock", None),
+    ],
+)
+def test_manifest_records_the_limits(arm: str, limits: dict | None) -> None:
+    manifest = run_manifest(parse_args(["--arm", arm, "--tasks", "1", "--trials", "1"]))
+    assert manifest["arm"] == arm
+    assert manifest["bridge_limits"] == limits
 
 
 def test_policy_and_command_overrides() -> None:
@@ -245,6 +313,7 @@ def test_policy_and_command_overrides() -> None:
     assert custom.command == ["python3", "-m", "harness", "--model", "x"]
     for arm, kwargs in [
         ("go", {"policy": weights}),
+        ("go-prod", {"policy": weights}),
         ("stock", {"command": "true"}),
         ("go-ask", {"policy": weights, "command": "go run ."}),
     ]:

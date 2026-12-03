@@ -210,6 +210,8 @@ def test_run_carries_text_history_without_the_greeting(
     assert first["search_tools"] == ["search_catalog", "get_metadata"]
     assert first["facets"] == FACETS
     assert first["nudges"] == NUDGES
+    # No limits given: the field is left out and the bridge keeps its caps.
+    assert "limits" not in first
 
 
 def test_terminal_call_is_answered_at_end_of_trial(

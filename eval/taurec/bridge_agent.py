@@ -278,6 +278,7 @@ class BridgeAgent(BaseAgent):
         trial: int,
         system_prompt: str,
         tools: list[dict],
+        limits: dict[str, int] | None = None,
     ) -> None:
         self._bridge = bridge
         self._catalog = catalog
@@ -285,6 +286,7 @@ class BridgeAgent(BaseAgent):
         self._trial = trial
         self._system_prompt = system_prompt
         self._tools = tools
+        self._limits = limits
         self.reset()
 
     def reset(self) -> None:
@@ -358,7 +360,7 @@ class BridgeAgent(BaseAgent):
         self._run_id = f"{self._task_id}/{self._trial}/{self._runs}"
         self._runs += 1
         self._turn_started = time.perf_counter()
-        return {
+        message = {
             "type": "run",
             "run_id": self._run_id,
             "system": self._system_prompt,
@@ -369,6 +371,10 @@ class BridgeAgent(BaseAgent):
             "facets": FACETS,
             "nudges": NUDGES,
         }
+        # Without limits the bridge keeps CineMatch's production caps.
+        if self._limits is not None:
+            message["limits"] = self._limits
+        return message
 
     def _answer(self, tool_results: list[dict]) -> dict[str, Any]:
         call = self._pending

@@ -63,8 +63,12 @@ AGENT_REASONING_EFFORT = "none"
 SIMULATOR_TEMPERATURE = 1.0
 MAX_TURNS = 20
 PASS_KS = (1, 2, 4)
-ARMS = ("stock", "go", "go-policy", "go-ask", "langgraph")
-GO_ARMS = ("go", "go-policy", "go-ask")
+ARMS = ("stock", "go", "go-prod", "go-policy", "go-ask", "langgraph")
+# Caps for one bridge turn on every bridge arm but go-prod. CineMatch's own
+# (5 model calls, 8 tool calls, 24,000 tokens) fit its catalog tools, but
+# τ-Rec checks availability one title per call, and its stock agent has no
+# cap. go-prod sends none, so the bridge keeps the production caps.
+BRIDGE_LIMITS = {"model_calls": 12, "tool_calls": 24, "tokens": 96000}
 DEFAULT_AGENT_BASE_URL = "http://127.0.0.1:11434"
 DEFAULT_SIMULATOR_BASE_URL = "http://127.0.0.1:11435"
 
@@ -130,7 +134,7 @@ def bridge_spec(
     base_url = ["--base-url", f"{agent_base_url}/v1"]
     go = ["go", "run", "./cmd/taurec-bridge"]
     match arm:
-        case "go":
+        case "go" | "go-prod":
             argv = go + ["--clarify", "off"]
         case "go-policy":
             argv = go + ["--clarify", "on"]
@@ -144,6 +148,14 @@ def bridge_spec(
         case _:
             raise ValueError(f"unknown arm {arm!r}")
     return BridgeSpec(argv + base_url, cwd or default_cwd)
+
+
+def limits_for(arm: str) -> dict[str, int] | None:
+    """The limits an arm's run messages carry. None leaves the field out:
+    go-prod keeps CineMatch's production caps, and stock runs no bridge."""
+    if arm in ("stock", "go-prod"):
+        return None
+    return dict(BRIDGE_LIMITS)
 
 
 def load_tasks(tasks_dir: Path) -> list[Task]:
@@ -264,6 +276,7 @@ class RunConfig:
     trials: int
     out_dir: Path
     bridge: BridgeSpec | None
+    limits: dict[str, int] | None = None
     agent_base_url: str = DEFAULT_AGENT_BASE_URL
     simulator_base_url: str = DEFAULT_SIMULATOR_BASE_URL
     read_timeout_s: float = 600.0
@@ -368,6 +381,7 @@ class Runner:
             trial=trial,
             system_prompt=system_prompt,
             tools=tools,
+            limits=self.config.limits,
         )
 
     async def run_trial(self, task: Task, trial: int) -> dict[str, Any]:
@@ -699,36 +713,16 @@ def main(argv: list[str] | None = None) -> None:
     if (out_dir / "trials.jsonl").exists():
         sys.exit(f"{out_dir} already holds a run; pass a new --out")
     out_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "arm": args.arm,
-        "agent_model": AGENT_MODEL,
-        "agent_reasoning_effort": AGENT_REASONING_EFFORT,
-        "simulator_model": SIMULATOR_MODEL,
-        "simulator_temperature": SIMULATOR_TEMPERATURE,
-        "simulator_seed": "sha256(<task>/<trial>)[:4] & 0x7fffffff",
-        "agent_base_url": args.agent_base_url,
-        "simulator_base_url": args.simulator_base_url,
-        "bridge_command": args.bridge.command if args.bridge else None,
-        "bridge_cwd": str(args.bridge.cwd) if args.bridge else None,
-        "clarify_weights_sha256": clarify_weights_sha256(args.bridge),
-        "max_turns": MAX_TURNS,
-        "trials_per_task": args.trials,
-        "tasks": [task.id for task in args.task_list],
-        "tau_rec_commit": TAUREC_COMMIT,
-        "cinematch_commit": git_head(),
-        "policy_sha256": hash_file(str(DATA_DIR / "policy.md")),
-        "tasks_sha256": hash_task_dir(str(DATA_DIR / "tasks")),
-        "catalog_sha256": hash_file(str(DATA_DIR / "catalog.json")),
-        "credential_variables_dropped": offline_env.DROPPED,
-        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (out_dir / "manifest.json").write_text(
+        json.dumps(run_manifest(args), indent=2) + "\n"
+    )
     config = RunConfig(
         arm=args.arm,
         tasks=args.task_list,
         trials=args.trials,
         out_dir=out_dir,
         bridge=args.bridge,
+        limits=limits_for(args.arm),
         agent_base_url=args.agent_base_url,
         simulator_base_url=args.simulator_base_url,
         read_timeout_s=args.read_timeout,
@@ -746,6 +740,35 @@ def main(argv: list[str] | None = None) -> None:
     # As τ-Rec's own CLI does: litellm's httpx pools can keep the process
     # from exiting after the results are written.
     os._exit(0)
+
+
+def run_manifest(args: argparse.Namespace) -> dict[str, Any]:
+    """What a run was, written before its first trial."""
+    return {
+        "arm": args.arm,
+        "agent_model": AGENT_MODEL,
+        "agent_reasoning_effort": AGENT_REASONING_EFFORT,
+        "simulator_model": SIMULATOR_MODEL,
+        "simulator_temperature": SIMULATOR_TEMPERATURE,
+        "simulator_seed": "sha256(<task>/<trial>)[:4] & 0x7fffffff",
+        "agent_base_url": args.agent_base_url,
+        "simulator_base_url": args.simulator_base_url,
+        "bridge_command": args.bridge.command if args.bridge else None,
+        "bridge_cwd": str(args.bridge.cwd) if args.bridge else None,
+        "clarify_weights_sha256": clarify_weights_sha256(args.bridge),
+        # null: the bridge keeps CineMatch's production caps.
+        "bridge_limits": limits_for(args.arm),
+        "max_turns": MAX_TURNS,
+        "trials_per_task": args.trials,
+        "tasks": [task.id for task in args.task_list],
+        "tau_rec_commit": TAUREC_COMMIT,
+        "cinematch_commit": git_head(),
+        "policy_sha256": hash_file(str(DATA_DIR / "policy.md")),
+        "tasks_sha256": hash_task_dir(str(DATA_DIR / "tasks")),
+        "catalog_sha256": hash_file(str(DATA_DIR / "catalog.json")),
+        "credential_variables_dropped": offline_env.DROPPED,
+        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
 
 
 if __name__ == "__main__":

@@ -143,4 +143,4 @@ The server answers POST /run and nothing else, and keeps no access log. Then sta
 cd ../backend && ASSISTANT_ENGINE=langgraph go run .
 ```
 
-For traces, start the collector from the repo root with `docker compose -f deploy/otel/compose.yaml up -d` and set `TRACE_EXPORTER=otlp` for both processes. The engine's `invoke_agent cinematch-langgraph` span then joins Go's trace in Jaeger, at http://localhost:16686.
+For traces, start the collector from the repo root with `docker compose -f deploy/otel/compose.yaml up -d` and set `TRACE_EXPORTER=otlp` for both processes. Go also needs `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`, because its exporter defaults to HTTPS. The engine's `invoke_agent cinematch-langgraph` span then joins Go's trace in Jaeger, at http://localhost:16686.

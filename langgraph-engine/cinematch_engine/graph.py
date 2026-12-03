@@ -12,6 +12,7 @@ update_state(config, {"messages": [...]}, as_node="tools") and resume. Setting
 """
 
 import asyncio
+import logging
 import operator
 from time import perf_counter
 from typing import Annotated, Any, TypedDict
@@ -38,6 +39,8 @@ from cinematch_engine.contracts import (
 )
 from cinematch_engine.rules import clean_text, is_question_or_decline
 
+logger = logging.getLogger(__name__)
+
 MODEL_NODE = "model"
 TOOLS_NODE = "tools"
 ROUND_NODE = "round_check"
@@ -50,7 +53,13 @@ PRESENTED_RESULT = '{"status":"presented"}'
 TOOL_CAP_RESULT = (
     '{"error":"tool call limit reached; present picks from the results you have"}'
 )
+# errorResult("unknown tool; use one of the tools provided") in run.go. Go's
+# MCP layer refuses an unlisted name before that code runs, so the engine
+# answers it; unlike the Go loop, the call does not count against the run cap.
+UNKNOWN_TOOL_RESULT = '{"error":"unknown tool; use one of the tools provided"}'
 TOOLS_UNAUTHORIZED = "tools_unauthorized"
+# A failure the loop does not model, such as the tool server going away.
+ENGINE_ERROR = "engine_error"
 # agent.go cleans a text answer with cleanText(content, 600) before it picks a
 # nudge or replies.
 MAX_TEXT_RUNES = 600
@@ -204,6 +213,10 @@ def build_graph(
 
     async def run_tools(state: EngineState) -> dict[str, Any]:
         per_turn = state["limits"]["max_tool_calls_per_turn"]
+        known = {
+            definition["function"]["name"]
+            for definition in state["tool_definitions"] or []
+        }
         replies: list[dict] = []
         try:
             for i, call in enumerate(state["pending_calls"]):
@@ -223,6 +236,9 @@ def build_graph(
                 # the cap error without reaching Go.
                 if i >= per_turn:
                     replies.append(tool_message(call_id, TOOL_CAP_RESULT))
+                    continue
+                if name not in known:
+                    replies.append(tool_message(call_id, UNKNOWN_TOOL_RESULT))
                     continue
                 result = await tools.call(name, function.get("arguments", ""))
                 replies.append(tool_message(call_id, result.text))
@@ -371,4 +387,13 @@ async def run_engine(
             raise
         trace.get_current_span().add_event("cinematch.deadline")
         return meter.reply(GAVE_UP)
+    except Exception as err:
+        # Replying beats failing the request: Go charges a failed request the
+        # run's whole token share, and this reply says what was spent. Only the
+        # class is logged; the message can quote a tool result.
+        logger.warning("engine run failed: %s", type(err).__name__)
+        trace.get_current_span().add_event(
+            "cinematch.engine_error", {"error.type": type(err).__name__}
+        )
+        return meter.reply(ERROR, error_code=ENGINE_ERROR)
     return meter.reply(final["kind"], final["text"], final["error_code"])

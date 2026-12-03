@@ -71,7 +71,7 @@ DEFINITIONS = [
             "parameters": {"type": "object", "properties": {}},
         },
     }
-    for name in ("search_catalog", "find_similar", "present_picks")
+    for name in ("search_catalog", "find_similar", "get_taste_profile", "present_picks")
 ]
 
 DEFAULT_RESULT = ToolResult('{"titles":[]}', False)
@@ -570,6 +570,41 @@ def failing_model() -> ScriptedModel:
         ModelError("rate_limited"),
         text_turn("unused"),
     )
+
+
+async def test_unknown_tool_gets_go_s_error_without_reaching_go():
+    model = ScriptedModel(
+        tools_turn(
+            tool_call("c1", "delete_everything"),
+            tool_call("c2", "search_catalog", '{"query":"revenge"}'),
+        ),
+        text_turn("Films or series?"),
+    )
+    tools = ScriptedTools(rounds=[RoundReply(False, False)])
+
+    reply, _ = await run_traced(make_request(), model, tools)
+
+    assert reply.kind == TEXT
+    assert tools.calls == [("search_catalog", '{"query":"revenge"}')]
+    sent = model.calls[1].messages
+    assert sent[-2] == tool_message(
+        "c1", '{"error":"unknown tool; use one of the tools provided"}'
+    )
+
+
+async def test_tool_server_failure_replies_error_with_the_usage_so_far():
+    model = ScriptedModel(
+        tools_turn(tool_call("c1", "search_catalog"), input_tokens=500),
+    )
+    tools = ScriptedTools(results={"search_catalog": [ConnectionError("gone")]})
+
+    reply, events = await run_traced(make_request(), model, tools)
+
+    assert reply.kind == ERROR
+    assert reply.error_code == "engine_error"
+    assert reply.usage == Usage(500, 10)
+    assert reply.model_calls == 1
+    assert ("cinematch.engine_error", {"error.type": "ConnectionError"}) in events
 
 
 async def test_model_error_replies_its_code_without_retrying():

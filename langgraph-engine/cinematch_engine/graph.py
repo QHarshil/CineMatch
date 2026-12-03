@@ -1,5 +1,5 @@
-"""The LangGraph model loop. It makes the decisions Agent.Run makes in
-backend/assistant/agent.go: the same caps, nudges and per-turn tool rule, with
+"""The LangGraph model loop. It makes the decisions runLoop makes in
+backend/assistant/loop.go: the same caps, nudges and per-turn tool rule, with
 the clarify policy and grounding reached through the Go tool server's round
 check.
 
@@ -63,7 +63,7 @@ UNKNOWN_TOOL_RESULT = '{"error":"unknown tool; use one of the tools provided"}'
 TOOLS_UNAUTHORIZED = "tools_unauthorized"
 # A failure the loop does not model, such as the tool server going away.
 ENGINE_ERROR = "engine_error"
-# agent.go cleans a text answer with cleanText(content, 600) before it picks a
+# loop.go cleans a text answer with cleanText(content, 600) before it picks a
 # nudge or replies.
 MAX_TEXT_RUNES = 600
 

@@ -108,9 +108,11 @@ and policy checks see exactly the calls the loop made.
 - Calls the loop refuses never reach the runner. Each bridge answers them
   itself with CineMatch's messages: an unknown tool name, a call past 4 per
   model turn or 8 per agent turn, and a call after the turn ended.
+- Every locally answered call gets a JSON object `{"error": "<message>"}`
+  as its tool result, as CineMatch's tool errors do.
 - The terminal tool is checked before it is forwarded. An `item_id` that
-  none of this turn's `items` named gets this tool result, and the model may
-  try again:
+  none of this turn's `items` named gets this error, with `<id>` trimmed,
+  and the model may try again:
   `item_id <id> did not come from a tool result in this turn. Use search_catalog or get_metadata first, or recommend a title they returned.`
   A missing or null `item_id`, or one of `""`, `null`, `none`, `n/a`, `nil`
   in any case, is τ-Rec's abstention and is forwarded.

@@ -111,3 +111,36 @@ After each model turn that asked for tools, once all of that turn's tool results
 - Call the tools after replying, or use the token after the deadline.
 - Store or log message content. Prompts are never stored anywhere in CineMatch.
 - Listen on anything but loopback. Go refuses to start unless both addresses are loopback (`ASSISTANT_ENGINE_URL`, `ASSISTANT_TOOLS_ADDR`).
+
+## Running it
+
+Create the venv once, from `langgraph-engine/`:
+
+```sh
+uv venv --python 3.13 .venv
+uv pip install -r requirements.txt --python .venv/bin/python
+```
+
+The engine reads these variables:
+
+| Variable | Default | |
+|---|---|---|
+| `LLM_BASE_URL`, `LLM_MODEL` | required | The model the Go API uses. |
+| `LLM_API_KEY`, `LLM_REASONING_EFFORT` | empty | |
+| `ENGINE_ADDR` | `127.0.0.1:8090` | Must be loopback with a numeric port, or the engine refuses to start. |
+| `TRACE_EXPORTER` | `none` | `none` or `otlp`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:4318` | Spans go to `{endpoint}/v1/traces`. |
+
+`--env-file` reads only these keys from a dotenv file, so the repo-root `.env` it shares with the Go API never loads the other secrets into the engine. A variable already set in the environment wins.
+
+```sh
+.venv/bin/python -m cinematch_engine --env-file ../.env
+```
+
+The server answers POST /run and nothing else, and keeps no access log. Then start Go with `ASSISTANT_ENGINE=langgraph`. Its defaults, `ASSISTANT_ENGINE_URL=http://127.0.0.1:8090/run` and `ASSISTANT_TOOLS_ADDR=127.0.0.1:8091`, match the engine's.
+
+```sh
+cd ../backend && ASSISTANT_ENGINE=langgraph go run .
+```
+
+For traces, start the collector from the repo root with `docker compose -f deploy/otel/compose.yaml up -d` and set `TRACE_EXPORTER=otlp` for both processes. The engine's `invoke_agent cinematch-langgraph` span then joins Go's trace in Jaeger, at http://localhost:16686.

@@ -1,0 +1,6 @@
+{
+  "version": "ask-when-eligible",
+  "weights": {
+    "ask": { "bias": 100 }
+  }
+}

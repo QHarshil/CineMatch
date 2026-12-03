@@ -7,6 +7,7 @@
 //
 //	go run ./cmd/taurec-bridge --clarify off
 //	go run ./cmd/taurec-bridge --clarify on --model qwen3:8b
+//	go run ./cmd/taurec-bridge --clarify on --policy ../eval/taurec/policies/ask-when-eligible.json
 //
 // The model must be served on loopback, so benchmark prompts never leave the
 // machine and the runs cost nothing.
@@ -43,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	maxTokens := fs.Int("max-tokens", 800, "max tokens per completion")
 	timeout := fs.Duration("timeout", 3*time.Minute, "timeout per model call")
 	clarify := fs.String("clarify", "off", "clarify policy: off, shadow or on")
+	weights := fs.String("policy", "", "clarify policy weights file; empty uses the embedded clarify-v0")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -58,6 +60,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		Temperature: *temperature, MaxTokens: *maxTokens, Timeout: *timeout,
 	})
 	agent := assistant.New(client, nil, nil, nil).WithClarifyPolicy(mode)
+	if *weights != "" {
+		raw, err := os.ReadFile(*weights)
+		if err != nil {
+			return err
+		}
+		policy, err := assistant.ParseClarifyPolicy(raw)
+		if err != nil {
+			return err
+		}
+		agent.WithClarifyWeights(policy)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

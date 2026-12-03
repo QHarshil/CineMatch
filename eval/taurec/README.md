@@ -16,8 +16,14 @@ not comparable with the τ-Rec leaderboard.
 |-----|-----------|----------------|
 | `stock` | τ-Rec's `LiteLLMAgent` | none |
 | `go` | `backend/cmd/taurec-bridge` | off |
-| `go-policy` | `backend/cmd/taurec-bridge` | on |
+| `go-policy` | `backend/cmd/taurec-bridge` | on, the shipped `clarify-v0` |
+| `go-ask` | `backend/cmd/taurec-bridge` | on, `policies/ask-when-eligible.json` |
 | `langgraph` | `python -m cinematch_engine.harness` | none |
+
+`clarify-v0` asks on only a small share of eligible turns, so `go-ask`
+shows whether asking helps at all: it asks with probability 0.95 whenever a
+question is eligible (at least 6 items, an informative facet, and no question
+in the turn before).
 
 Every arm gets τ-Rec's tool definitions and system prompt unchanged, the
 agent model `qwen3:8b` at temperature 0 with thinking off, and the simulator

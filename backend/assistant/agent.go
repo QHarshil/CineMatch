@@ -120,6 +120,13 @@ func (a *Agent) WithClarifyPolicy(mode ClarifyMode) *Agent {
 	return a
 }
 
+// WithClarifyWeights replaces the embedded clarify policy, for offline runs
+// that compare policies.
+func (a *Agent) WithClarifyWeights(p ClarifyPolicy) *Agent {
+	a.policy = p
+	return a
+}
+
 // NoModel is the ModelName of an agent without a chat model, which answers
 // from search alone.
 const NoModel = "none"

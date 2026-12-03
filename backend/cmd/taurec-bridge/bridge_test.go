@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -294,5 +295,34 @@ func TestRunRejectsBadFlags(t *testing.T) {
 	}
 	if err := run([]string{"--clarify", "on"}, strings.NewReader(""), io.Discard); err != nil {
 		t.Errorf("empty stdin: %v", err)
+	}
+}
+
+func TestRunReadsAPolicyFile(t *testing.T) {
+	dir := t.TempDir()
+	bad := dir + "/bad.json"
+	if err := os.WriteFile(bad, []byte(`{"version":"x","weights":{"shout":{"bias":1}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{bad, dir + "/missing.json"} {
+		if err := run([]string{"--policy", path}, strings.NewReader(""), io.Discard); err == nil {
+			t.Errorf("%s: no error", path)
+		}
+	}
+	shipped := "../../../eval/taurec/policies/ask-when-eligible.json"
+	if err := run([]string{"--clarify", "on", "--policy", shipped}, strings.NewReader(""), io.Discard); err != nil {
+		t.Errorf("%s: %v", shipped, err)
+	}
+	raw, err := os.ReadFile(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := assistant.ParseClarifyPolicy(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	features := map[string]float64{"bias": 1}
+	if p := policy.Probabilities(features, map[string]bool{assistant.ActionRecommend: true, assistant.ActionAsk: true}); p[assistant.ActionAsk] < 0.94 {
+		t.Errorf("ask-when-eligible asks with probability %v", p[assistant.ActionAsk])
 	}
 }

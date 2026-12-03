@@ -313,6 +313,20 @@ Both configs ran in one process on an Apple M4 Pro (24 GB, macOS 26.6.2) with Py
 - sasrec-ucm: 17 minutes in all, 14 for SASRec tuning and 4 for the three refits. Peak memory 6.65 GB.
 - sasrec-u20k: 184 minutes in all, 125 for SASRec tuning and 55 for the three refits. One epoch takes about 2 minutes. Peak memory 8.66 GB, which also counts the ucm run before it.
 
+## Served neighbours
+
+```sh
+.venv/bin/python -m cinematch_research.export.item_neighbors
+cd ../backend
+go run ./cmd/loadneighbors -file ../research/data/serving/item-neighbors-ucm.json
+```
+
+The backend serves the ucm EASE top-20 model exactly as the test run scored it: fit on every positive before 2023-01-01 with the λ the tuning phase picks (2), each title keeping its 20 largest outgoing weights. The export writes one row per weight, `{movie_id, neighbor_id, weight}` with CineMatch movie UUIDs, to `$CINEMATCH_RESEARCH_DATA/serving/item-neighbors-ucm.json`. It is derived from MovieLens ratings and never committed.
+
+- On the current data: 10,560 rows over 528 of the 556 ucm titles (28 have no positives before the cutoff), every weight positive, 1.4 MB.
+- `match_movies_by_neighbors` (migration 0018) sums a user's weights over their 50 latest likes and watches, which is the harness's EASE top-20 score. `tests/test_item_neighbors_export.py` checks the rows rebuild the pruned matrix and reproduce its scores.
+- The site shows these weights on title pages ("Fans also liked") and uses them in `/recommend` with `RECOMMEND_CF_SOURCE=ease`, so it must stay non-commercial while it serves them. See [NOTICE-MovieLens.md](NOTICE-MovieLens.md).
+
 ## Clarify episodes
 
 ```sh

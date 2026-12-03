@@ -46,3 +46,8 @@ def cinematch_movies_path() -> Path:
 def clarify_episodes_path(universe: str) -> Path:
     """JSON lines of clarify-simulator episodes for one universe."""
     return data_dir() / "clarify" / f"episodes-{universe}.jsonl"
+
+
+def served_neighbors_path(universe: str) -> Path:
+    """JSON neighbour lists the backend serves for one universe."""
+    return data_dir() / "serving" / f"item-neighbors-{universe}.json"

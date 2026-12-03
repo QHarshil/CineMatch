@@ -30,7 +30,10 @@ from cinematch_engine.contracts import (
     TEXT,
     ChatModel,
     Completion,
+    Limits,
     ModelError,
+    ModelSettings,
+    Nudges,
     RunReply,
     RunRequest,
     ToolExecutor,
@@ -95,12 +98,28 @@ class EngineState(TypedDict):
 def initial_state(request: RunRequest) -> EngineState:
     """Return the state a run starts from: the request's messages unchanged,
     its nudges, caps and sampling settings, and zeroed counters."""
+    return start_state(
+        [message.model_dump() for message in request.messages],
+        request.nudges,
+        request.limits,
+        request.model,
+    )
+
+
+def start_state(
+    messages: list[dict],
+    nudges: Nudges,
+    limits: Limits,
+    model: ModelSettings,
+) -> EngineState:
+    """Return the state a run starts from with zeroed counters, for a caller
+    that builds the messages itself."""
     return EngineState(
-        messages=[message.model_dump() for message in request.messages],
-        nudges=request.nudges.model_dump(),
-        limits=request.limits.model_dump(),
-        temperature=request.model.temperature,
-        max_tokens=request.model.max_tokens,
+        messages=list(messages),
+        nudges=nudges.model_dump(),
+        limits=limits.model_dump(),
+        temperature=model.temperature,
+        max_tokens=model.max_tokens,
         tool_definitions=None,
         pending_calls=[],
         model_calls=0,
@@ -148,10 +167,17 @@ def build_graph(
     model: ChatModel,
     tools: ToolExecutor,
     *,
+    terminal_tool: str = PRESENT_PICKS,
+    answer_unknown_tools: bool = True,
     interrupt_before_tools: bool = False,
     checkpointer: BaseCheckpointSaver | None = None,
 ) -> CompiledStateGraph:
-    """Compile the model loop for one run's model and tool server. With
+    """Compile the model loop for one run's model and tool server.
+
+    terminal_tool names the call that ends the run with PICKS when the
+    executor answers it with PRESENTED_RESULT. With answer_unknown_tools the
+    graph refuses a name list_tools did not return without calling the
+    executor; without it the executor gets the call and answers it. With
     interrupt_before_tools the graph pauses before every tools step, which
     needs a checkpointer to resume from."""
     if interrupt_before_tools and checkpointer is None:
@@ -223,8 +249,8 @@ def build_graph(
                 call_id = call.get("id", "")
                 function = call.get("function", {})
                 name = function.get("name", "")
-                if name == PRESENT_PICKS:
-                    # present_picks is not capped per turn.
+                if name == terminal_tool:
+                    # The terminal call is not capped per turn.
                     result = await tools.call(name, function.get("arguments", ""))
                     if not result.is_error and result.text == PRESENTED_RESULT:
                         return {"messages": replies, "pending_calls": [], "kind": PICKS}
@@ -237,7 +263,7 @@ def build_graph(
                 if i >= per_turn:
                     replies.append(tool_message(call_id, TOOL_CAP_RESULT))
                     continue
-                if name not in known:
+                if answer_unknown_tools and name not in known:
                     replies.append(tool_message(call_id, UNKNOWN_TOOL_RESULT))
                     continue
                 result = await tools.call(name, function.get("arguments", ""))
@@ -323,7 +349,7 @@ def _answer_text(
     return {"kind": TEXT, "text": text}
 
 
-class _MeteredModel:
+class MeteredModel:
     """Counts calls, time and usage outside the graph state, so a run cut off
     by its deadline still reports what it spent. A cancelled call counts with
     the time it took, as Go records a call the deadline cancelled."""
@@ -372,7 +398,7 @@ async def run_engine(
     run from this call; on expiry the work in flight is cancelled and the
     reply is GAVE_UP with the usage counted so far."""
     deadline = asyncio.get_running_loop().time() + request.deadline_ms / 1000
-    meter = _MeteredModel(model)
+    meter = MeteredModel(model)
     graph = build_graph(meter, tools)
     # A model call takes at most three steps (model, tools, round check), and
     # the step that hits a cap is one more. The graph's own caps end the run

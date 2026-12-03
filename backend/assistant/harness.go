@@ -71,6 +71,34 @@ type HarnessRequest struct {
 	Facets      []HarnessFacet
 	FinishNudge string
 	SearchNudge string
+	Limits      HarnessLimits
+}
+
+// HarnessLimits replaces CineMatch's caps for one turn; a zero field keeps
+// the production value. A benchmark whose tools take one call per item
+// needs more calls than CineMatch's catalog tools do.
+type HarnessLimits struct {
+	ModelCalls      int
+	ToolCallsPerRun int
+	RunTokens       int
+}
+
+func (l HarnessLimits) loop() loopLimits {
+	limits := productionLimits
+	if l.ModelCalls > 0 {
+		limits.modelCalls = l.ModelCalls
+	}
+	if l.RunTokens > 0 {
+		limits.runTokens = l.RunTokens
+	}
+	return limits
+}
+
+func (l HarnessLimits) toolCalls() int {
+	if l.ToolCallsPerRun > 0 {
+		return l.ToolCallsPerRun
+	}
+	return maxToolCallsPerRun
 }
 
 // Harness outcome kinds.
@@ -114,7 +142,7 @@ func (a *Agent) RunHarness(ctx context.Context, req HarnessRequest, tools Harnes
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	run := &harnessRun{agent: a, req: req, tools: tools, abort: cancel, seen: map[string]bool{}}
-	spec := loopSpec{tools: req.Tools, terminal: req.TerminalTool, finishNudge: req.FinishNudge, searchNudge: req.SearchNudge}
+	spec := loopSpec{tools: req.Tools, terminal: req.TerminalTool, finishNudge: req.FinishNudge, searchNudge: req.SearchNudge, limits: req.Limits.loop()}
 	a.runLoop(ctx, run, spec, messagesFor(req.System, req.Turns))
 	return run.result()
 }
@@ -182,7 +210,7 @@ func (s *harnessRun) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 	if s.finished() {
 		return refusedResult(runFinishedMessage)
 	}
-	if s.calls >= maxToolCallsPerRun {
+	if s.calls >= s.req.Limits.toolCalls() {
 		return refusedResult(toolCapMessage)
 	}
 	s.calls++
@@ -306,12 +334,17 @@ func (s *harnessRun) clarify(ctx context.Context) bool {
 			return v
 		}}
 	}
+	// In CineMatch an answered question becomes a saved preference, which
+	// keeps the policy from asking it again. The harness keeps no
+	// preferences, so a facet asked earlier in the conversation stands in.
+	asked := askedFacets(s.req.Turns, s.req.Facets)
 	in := ClarifyInput{
-		QueryWords:    len(normalizedWords(latestUserTurn(s.req.Turns))),
-		TurnIndex:     max(userTurns(s.req.Turns)-1, 0),
-		AskedLastTurn: askedLastTurn(s.req.Turns),
+		QueryWords:       len(normalizedWords(latestUserTurn(s.req.Turns))),
+		TurnIndex:        max(userTurns(s.req.Turns)-1, 0),
+		AskedLastTurn:    askedLastTurn(s.req.Turns),
+		KnownPreferences: len(asked),
 	}
-	plan := planClarify(in, len(s.items), 0, gainsOver(facets, len(s.items), nil))
+	plan := planClarify(in, len(s.items), 0, gainsOver(facets, len(s.items), asked))
 
 	policy := s.agent.policy
 	d := &PolicyDecision{Version: policy.Version, Mode: mode, Features: plan.Features, plan: plan}
@@ -340,6 +373,24 @@ func questionText(question string, options []ClarifyOption) string {
 		return question + " " + labels[0] + "?"
 	}
 	return question + " " + strings.Join(labels[:len(labels)-1], ", ") + " or " + labels[len(labels)-1] + "?"
+}
+
+// askedFacets returns the facets whose question opens an assistant turn,
+// since questionText starts every question with its facet's question.
+func askedFacets(turns []Turn, facets []HarnessFacet) map[string]bool {
+	asked := map[string]bool{}
+	for _, t := range turns {
+		if t.Role != assistantTurns {
+			continue
+		}
+		text := strings.TrimSpace(t.Content)
+		for _, f := range facets {
+			if f.Question != "" && strings.HasPrefix(text, f.Question) {
+				asked[f.Name] = true
+			}
+		}
+	}
+	return asked
 }
 
 func latestUserTurn(turns []Turn) string {

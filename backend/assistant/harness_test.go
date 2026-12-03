@@ -493,3 +493,109 @@ func TestHarnessGaveUpMessageLeavesTheNextQuestionOpen(t *testing.T) {
 		t.Error("the gave_up message blocks the next question")
 	}
 }
+
+func TestHarnessLimitsReplaceTheCaps(t *testing.T) {
+	history := func(n int) []llm.Completion {
+		var replies []llm.Completion
+		for i := range n {
+			replies = append(replies, toolCall(fmt.Sprintf("c%d", i), "get_user_history", `{"user_id":"u1"}`))
+		}
+		return replies
+	}
+	t.Run("model calls", func(t *testing.T) {
+		for _, tc := range []struct {
+			limit, want int
+		}{{0, maxModelCalls}, {7, 7}} {
+			model := &scriptedModel{replies: history(10)}
+			req := benchRequest()
+			req.Limits = HarnessLimits{ModelCalls: tc.limit, ToolCallsPerRun: 20}
+			out := harnessAgent(model, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), req, &fakeHarness{})
+			if out.Kind != HarnessGaveUp || out.ModelCalls != tc.want {
+				t.Errorf("limit %d: kind %q after %d model calls, want %d", tc.limit, out.Kind, out.ModelCalls, tc.want)
+			}
+		}
+	})
+	t.Run("tool calls per run", func(t *testing.T) {
+		turn := func(prefix string, n int) llm.Completion {
+			var calls []llm.ToolCall
+			for i := range n {
+				calls = append(calls, call(fmt.Sprintf("%s%d", prefix, i), "get_user_history", `{"user_id":"u1"}`))
+			}
+			return multiCall(calls...)
+		}
+		model := &scriptedModel{replies: []llm.Completion{turn("a", 4), turn("b", 4), turn("c", 4), turn("d", 1), text("")}}
+		req := benchRequest()
+		req.Limits = HarnessLimits{ToolCallsPerRun: 12}
+		h := &fakeHarness{}
+		harnessAgent(model, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), req, h)
+		if len(h.calls) != 12 {
+			t.Errorf("forwarded %d calls, want 12", len(h.calls))
+		}
+		if got := toolReply(t, model, "d0"); got != refusedResult(toolCapMessage).content {
+			t.Errorf("thirteenth call got %s", got)
+		}
+	})
+	t.Run("tokens", func(t *testing.T) {
+		// Each reply uses 120 tokens and the next call is priced at the last
+		// call's 100 input tokens: 0+0, then 120+100 fit under 250, 240+100 does not.
+		var replies []llm.Completion
+		for i := range 5 {
+			replies = append(replies, multiCall(call(fmt.Sprintf("c%d", i), "get_user_history", `{"user_id":"u1"}`)))
+		}
+		model := &scriptedModel{replies: replies}
+		req := benchRequest()
+		req.Limits = HarnessLimits{RunTokens: 250}
+		out := harnessAgent(model, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), req, &fakeHarness{})
+		if out.Kind != HarnessGaveUp || out.ModelCalls != 2 {
+			t.Errorf("kind %q after %d model calls, want 2", out.Kind, out.ModelCalls)
+		}
+	})
+}
+
+func TestHarnessPolicySkipsFacetsAskedEarlier(t *testing.T) {
+	script := func() *scriptedModel {
+		return &scriptedModel{replies: []llm.Completion{
+			toolCall("c1", "search_catalog", `{"query":"something fun"}`),
+			toolCall("c2", "recommend", `{"item_id":"m03"}`),
+		}}
+	}
+	// Genre is the only facet that splits benchItems, so once it was asked
+	// nothing is left to ask about. The gave_up reply in between ends without
+	// a question, so the question before it is what keeps genre from repeating.
+	req := benchRequest(
+		Turn{Role: "user", Content: "Something fun"},
+		Turn{Role: assistantTurns, Content: "Which of these is closest to what you want? Comedy or Drama?"},
+		Turn{Role: "user", Content: "Comedy"},
+		Turn{Role: assistantTurns, Content: "I could not finish that. Tell me more about what you want."},
+		Turn{Role: "user", Content: "Still something fun"},
+	)
+	out := harnessAgent(script(), ClarifyOn, forcing(ActionAsk)).RunHarness(context.Background(), req, &fakeHarness{reply: searchReturns(benchItems(8))})
+	if out.Kind != HarnessTerminal || out.PolicyFacet == "genre" {
+		t.Errorf("kind %q, facet %q", out.Kind, out.PolicyFacet)
+	}
+	if out.Policy == nil || out.Policy.Features["known_preferences"] != 0.1 {
+		t.Errorf("policy %+v", out.Policy)
+	}
+
+	fresh := benchRequest(Turn{Role: "user", Content: "Something fun"})
+	if out := harnessAgent(script(), ClarifyOn, forcing(ActionAsk)).RunHarness(context.Background(), fresh, &fakeHarness{reply: searchReturns(benchItems(8))}); out.Kind != HarnessAsked || out.PolicyFacet != "genre" {
+		t.Errorf("without the earlier question: kind %q, facet %q", out.Kind, out.PolicyFacet)
+	}
+}
+
+func TestAskedFacets(t *testing.T) {
+	facets := []HarnessFacet{
+		{Name: "genre", Question: "Which of these is closest to what you want?"},
+		{Name: "runtime", Question: "How long should it be?"},
+		{Name: "blank"},
+	}
+	turns := []Turn{
+		{Role: "user", Content: "How long should it be? I don't mind."},
+		{Role: assistantTurns, Content: "  Which of these is closest to what you want? Comedy or Drama?"},
+		{Role: assistantTurns, Content: "Sure. How long should it be?"},
+	}
+	got := askedFacets(turns, facets)
+	if len(got) != 1 || !got["genre"] {
+		t.Errorf("asked %v, want only genre", got)
+	}
+}

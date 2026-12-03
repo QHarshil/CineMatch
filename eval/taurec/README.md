@@ -12,18 +12,27 @@ not comparable with the τ-Rec leaderboard.
 
 ## Arms
 
-| Arm | Agent loop | Clarify policy |
-|-----|-----------|----------------|
-| `stock` | τ-Rec's `LiteLLMAgent` | none |
-| `go` | `backend/cmd/taurec-bridge` | off |
-| `go-policy` | `backend/cmd/taurec-bridge` | on, the shipped `clarify-v0` |
-| `go-ask` | `backend/cmd/taurec-bridge` | on, `policies/ask-when-eligible.json` |
-| `langgraph` | `python -m cinematch_engine.harness` | none |
+| Arm | Agent loop | Clarify policy | Caps |
+|-----|-----------|----------------|------|
+| `stock` | τ-Rec's `LiteLLMAgent` | none | none |
+| `go` | `backend/cmd/taurec-bridge` | off | benchmark |
+| `go-prod` | `backend/cmd/taurec-bridge` | off | production |
+| `go-policy` | `backend/cmd/taurec-bridge` | on, the shipped `clarify-v0` | benchmark |
+| `go-ask` | `backend/cmd/taurec-bridge` | on, `policies/ask-when-eligible.json` | benchmark |
+| `langgraph` | `python -m cinematch_engine.harness` | none | benchmark |
 
 `clarify-v0` asks on only a small share of eligible turns, so `go-ask`
 shows whether asking helps at all: it asks with probability 0.95 whenever a
 question is eligible (at least 6 items, an informative facet, and no question
 in the turn before).
+
+CineMatch caps each turn at 5 model calls, 8 tool calls and 24,000 tokens,
+which fits its own catalog tools. τ-Rec checks availability one title per
+call, and qwen3:8b makes one call per reply, so in the smoke run most turns
+under those caps ran out before `recommend` and gave up. τ-Rec's own agent
+has no cap. The benchmark caps, 12 model calls, 24 tool calls and 96,000
+tokens a turn, keep the arms comparable on the loop itself; `go-prod` keeps
+the production caps to show what they cost.
 
 Every arm gets τ-Rec's tool definitions and system prompt unchanged, the
 agent model `qwen3:8b` at temperature 0 with thinking off, and the simulator
@@ -31,7 +40,7 @@ agent model `qwen3:8b` at temperature 0 with thinking off, and the simulator
 
 ## Bridge protocol
 
-The `go`, `go-policy` and `langgraph` arms run CineMatch's loop in a bridge
+Every arm but `stock` runs CineMatch's loop in a bridge
 process. The runner starts one bridge per arm and keeps it up across trials.
 Its stdin and stdout carry UTF-8 JSON, one object per line; stderr is for
 logs. A bridge runs one turn at a time and exits when stdin closes.
@@ -65,7 +74,8 @@ and policy checks see exactly the calls the loop made.
   "nudges": {
     "finish": "Call recommend now with the item_id you chose. Do not answer in plain text.",
     "search": "Use search_catalog or get_metadata to find titles in the catalog before recommending. Reply in plain text only to ask a short question or decline."
-  }
+  },
+  "limits": {"model_calls": 12, "tool_calls": 24, "tokens": 96000}
 }
 ```
 
@@ -82,7 +92,14 @@ and policy checks see exactly the calls the loop made.
 - `search_tools` are the calls that count as a search for the clarify
   policy's timing.
 - `facets` are what the clarify policy may ask about. A value with no entry
-  in `labels` is shown as it is.
+  in `labels` is shown as it is. A facet whose question opens an earlier
+  assistant turn counts as answered: it is not asked again and counts as a
+  known preference. In CineMatch an answered question becomes a saved
+  preference that does the same, and a bridge keeps no preferences.
+- `limits` replaces CineMatch's caps for the turn: model calls, tool calls,
+  and input plus output tokens. A field that is 0 or absent keeps the
+  production value (5, 8, 24,000). The bounds are 50, 200 and 1,000,000; a
+  value outside them gets an error `done`.
 
 `tool_result` answers the last `tool_call`.
 

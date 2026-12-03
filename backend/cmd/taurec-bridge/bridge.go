@@ -34,7 +34,21 @@ type runMessage struct {
 		Finish string `json:"finish"`
 		Search string `json:"search"`
 	} `json:"nudges"`
+	// Limits replaces CineMatch's caps for the turn; zero or absent keeps
+	// the production value.
+	Limits struct {
+		ModelCalls int `json:"model_calls"`
+		ToolCalls  int `json:"tool_calls"`
+		Tokens     int `json:"tokens"`
+	} `json:"limits"`
 }
+
+// Upper bounds on limits, so a typo cannot start a turn that runs for hours.
+const (
+	maxLimitModelCalls = 50
+	maxLimitToolCalls  = 200
+	maxLimitTokens     = 1_000_000
+)
 
 // problem returns why a run message cannot start a turn, or "".
 func (m runMessage) problem() string {
@@ -49,6 +63,12 @@ func (m runMessage) problem() string {
 		return "run has no terminal_tool"
 	case len(m.Turns) == 0:
 		return "run has no turns"
+	case m.Limits.ModelCalls < 0 || m.Limits.ModelCalls > maxLimitModelCalls:
+		return fmt.Sprintf("limits.model_calls must be 0 to %d", maxLimitModelCalls)
+	case m.Limits.ToolCalls < 0 || m.Limits.ToolCalls > maxLimitToolCalls:
+		return fmt.Sprintf("limits.tool_calls must be 0 to %d", maxLimitToolCalls)
+	case m.Limits.Tokens < 0 || m.Limits.Tokens > maxLimitTokens:
+		return fmt.Sprintf("limits.tokens must be 0 to %d", maxLimitTokens)
 	}
 	return ""
 }
@@ -58,6 +78,9 @@ func (m runMessage) request() assistant.HarnessRequest {
 		RunID: m.RunID, System: m.System, Tools: m.Tools, TerminalTool: m.TerminalTool,
 		SearchTools: m.SearchTools, Turns: m.Turns, Facets: m.Facets,
 		FinishNudge: m.Nudges.Finish, SearchNudge: m.Nudges.Search,
+		Limits: assistant.HarnessLimits{
+			ModelCalls: m.Limits.ModelCalls, ToolCallsPerRun: m.Limits.ToolCalls, RunTokens: m.Limits.Tokens,
+		},
 	}
 }
 

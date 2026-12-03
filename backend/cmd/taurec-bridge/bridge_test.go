@@ -335,3 +335,42 @@ func TestRunReadsAPolicyFile(t *testing.T) {
 		t.Errorf("ask-when-eligible asks with probability %v", p[assistant.ActionAsk])
 	}
 }
+
+func TestBridgeChecksLimits(t *testing.T) {
+	s := start(t, &scriptedModel{replies: []llm.Completion{text("Any genre in mind?")}}, assistant.ClarifyOff)
+	for _, tc := range []struct {
+		limits map[string]int
+		want   string
+	}{
+		{map[string]int{"model_calls": -1}, "limits.model_calls must be 0 to 50"},
+		{map[string]int{"model_calls": 51}, "limits.model_calls must be 0 to 50"},
+		{map[string]int{"tool_calls": -1}, "limits.tool_calls must be 0 to 200"},
+		{map[string]int{"tool_calls": 201}, "limits.tool_calls must be 0 to 200"},
+		{map[string]int{"tokens": -1}, "limits.tokens must be 0 to 1000000"},
+		{map[string]int{"tokens": 1_000_001}, "limits.tokens must be 0 to 1000000"},
+	} {
+		msg := runMsg("task_001/0/0")
+		msg["limits"] = tc.limits
+		s.send(msg)
+		if done := s.expect("done"); done["kind"] != "error" || done["error"] != tc.want {
+			t.Errorf("%v: %v", tc.limits, done)
+		}
+	}
+	msg := runMsg("task_001/0/0")
+	msg["limits"] = map[string]int{"model_calls": 50, "tool_calls": 200, "tokens": 1_000_000}
+	s.send(msg)
+	if done := s.expect("done"); done["kind"] != "text" {
+		t.Errorf("limits at their bounds: %v", done)
+	}
+}
+
+func TestRunMessageCarriesLimits(t *testing.T) {
+	var m runMessage
+	if err := json.Unmarshal([]byte(`{"limits":{"model_calls":12,"tool_calls":24,"tokens":96000}}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	want := assistant.HarnessLimits{ModelCalls: 12, ToolCallsPerRun: 24, RunTokens: 96000}
+	if got := m.request().Limits; got != want {
+		t.Errorf("limits %+v, want %+v", got, want)
+	}
+}

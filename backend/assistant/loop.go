@@ -38,16 +38,26 @@ type loopRun interface {
 }
 
 // loopSpec is what the loop's callers set: the tools the model sees, the
-// call that ends a run, and the nudge texts that name them.
+// call that ends a run, the nudge texts that name them, and the run's caps.
 type loopSpec struct {
 	tools       []llm.Tool
 	terminal    string
 	finishNudge string
 	searchNudge string
+	limits      loopLimits
 }
 
+// loopLimits caps the model calls in one run and the tokens they spend.
+type loopLimits struct {
+	modelCalls int
+	runTokens  int
+}
+
+// productionLimits are the caps every CineMatch request runs under.
+var productionLimits = loopLimits{modelCalls: maxModelCalls, runTokens: MaxRunTokens}
+
 // goLoop is the spec for CineMatch requests.
-var goLoop = loopSpec{tools: toolDefinitions, terminal: toolPresentPicks, finishNudge: finishNudge, searchNudge: searchNudge}
+var goLoop = loopSpec{tools: toolDefinitions, terminal: toolPresentPicks, finishNudge: finishNudge, searchNudge: searchNudge, limits: productionLimits}
 
 // runLoop calls the model until the run ends: the caps, nudges, per-turn tool
 // rule and clarify timing every CineMatch loop shares.
@@ -55,11 +65,11 @@ func (a *Agent) runLoop(ctx context.Context, run loopRun, spec loopSpec, message
 	nudged, searchNudged, clarifyChecked := false, false, false
 	lastInput := 0
 
-	for call := 0; call < maxModelCalls; call++ {
-		// One run cannot spend more than MaxRunTokens of the shared budget. The
-		// next call resends the whole conversation, so it costs at least as
-		// many input tokens as the last one.
-		if run.tokensUsed()+lastInput > MaxRunTokens {
+	for call := 0; call < spec.limits.modelCalls; call++ {
+		// One run cannot spend more than its token cap, MaxRunTokens of the
+		// shared budget for CineMatch requests. The next call resends the whole
+		// conversation, so it costs at least as many input tokens as the last.
+		if run.tokensUsed()+lastInput > spec.limits.runTokens {
 			trace.SpanFromContext(ctx).AddEvent("cinematch.run_token_cap")
 			break
 		}

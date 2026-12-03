@@ -514,18 +514,18 @@
     }
   },
   "runtime": {
-    "split_seconds": 8.3,
-    "tuning_seconds": 169.0,
-    "test_fit_seconds": 28.2,
-    "test_evaluation_seconds": 9.7,
-    "total_seconds": 215.2
+    "split_seconds": 19.6,
+    "tuning_seconds": 164.8,
+    "test_fit_seconds": 24.7,
+    "test_evaluation_seconds": 9.6,
+    "total_seconds": 218.7
   },
   "date": "2026-12-02",
   "git": {
-    "commit": "7b22d9df2fec2fac8e45fc031380cc6390f41b7b",
+    "commit": "9d5806c26cb86635c8ec39e6ace2d48ee0f53a17",
     "code_trees": {
-      "research/cinematch_research": "73b50afe27a13f779ee0e1ff81e5820cbe532cc9",
-      "research/configs": "950bd4c5bbaf3dbca2953c94de75b5b377c1014f"
+      "research/cinematch_research": "b146daa7aa4242c66dd3a9e7bda8ea0f242bace1",
+      "research/configs": "bc68564daeecaa52a3ffd9c9de2d440d37dc0484"
     },
     "code_dirty": false
   },
@@ -535,5 +535,5 @@
     "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
     "python": "3.13.13"
   },
-  "peak_memory_gb": 10.11
+  "peak_memory_gb": 12.7
 }

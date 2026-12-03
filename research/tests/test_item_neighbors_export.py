@@ -1,10 +1,13 @@
 """The served neighbour lists must score exactly like the EASE top-20 model."""
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
 from scipy import sparse
 
+from cinematch_research import paths
 from cinematch_research.export.item_neighbors import (
     MAX_MODEL_VERSION,
     cinematch_ids,
@@ -124,3 +127,23 @@ def test_neighbor_file_checks_the_version_length():
         neighbor_file([], "v" * (MAX_MODEL_VERSION + 1), 2.0, "2023-01-01", 556)
     with pytest.raises(ValueError):
         neighbor_file([], "", 2.0, "2023-01-01", 556)
+
+
+def go_json_tags(path, struct: str) -> set[str]:
+    source = path.read_text(encoding="utf-8")
+    body = re.search(rf"type {struct} struct \{{(.*?)\n\}}", source, re.S)
+    assert body, f"{struct} not found in {path}"
+    return set(re.findall(r'json:"([a-z_]+)"', body.group(1)))
+
+
+def test_field_names_match_the_go_loader():
+    backend = paths.REPO_ROOT / "backend"
+    document = neighbor_file(
+        neighbor_rows(pruned_model(), uuids(N_ITEMS)), "v1", 2.0, "2023-01-01", 12
+    )
+    assert set(document) == go_json_tags(
+        backend / "cmd" / "loadneighbors" / "main.go", "neighborFile"
+    )
+    assert set(document["neighbors"][0]) == go_json_tags(
+        backend / "db" / "neighbors.go", "ItemNeighbor"
+    )

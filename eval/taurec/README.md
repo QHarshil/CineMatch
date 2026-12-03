@@ -297,8 +297,13 @@ runner's subclass copies it and adds both. It keeps the upstream temperature
 1.0, since the simulator is where trials of a task differ. The seed is the
 first 4 bytes of `sha256("<task>/<trial>")`, masked to 31 bits: each trial gets
 its own draws, and every arm gets the same seed for the same task and trial.
-Ollama's sampling is deterministic for a fixed seed and prompt on one machine,
-so a rerun repeats a trial unless the agent's replies change.
+The seed makes reruns mostly repeatable, not exactly. Ollama reuses cached
+prompt prefixes, and a different cache state changes the prefill arithmetic
+slightly, which can flip one sampled token. In the smoke runs the same trial
+repeated word for word in a later run 2 times out of 3; the third diverged
+inside a simulator reply. Compare arms by where a trial first diverges and
+from which side: a divergence that starts in a simulator reply says nothing
+about the agent.
 
 Before litellm or τ-Rec loads, the runner drops every environment variable
 whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It

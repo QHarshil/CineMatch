@@ -498,3 +498,200 @@ begin
 end $$;
 reset role;
 do $$ begin perform set_config('request.jwt.claim.sub', '', false); end $$;
+
+-- item_neighbors: clients cannot read or write the table or call the load and
+-- retrieval functions; they can call fans_also_liked.
+reset role;
+do $$
+declare
+  fn text;
+  client text;
+begin
+  foreach client in array array['anon', 'authenticated'] loop
+    if has_table_privilege(client, 'public.item_neighbors', 'select')
+       or has_table_privilege(client, 'public.item_neighbors', 'insert')
+       or has_table_privilege(client, 'public.item_neighbors', 'update')
+       or has_table_privilege(client, 'public.item_neighbors', 'delete') then
+      raise exception '% has a privilege on item_neighbors', client;
+    end if;
+    foreach fn in array array['public.replace_item_neighbors(text, jsonb)',
+      'public.match_movies_by_neighbors(uuid, integer)'] loop
+      if has_function_privilege(client, fn, 'execute') then
+        raise exception '% can execute %', client, fn;
+      end if;
+    end loop;
+    if not has_function_privilege(client, 'public.fans_also_liked(uuid, integer)', 'execute') then
+      raise exception '% cannot execute fans_also_liked', client;
+    end if;
+  end loop;
+  foreach fn in array array['public.replace_item_neighbors(text, jsonb)',
+    'public.match_movies_by_neighbors(uuid, integer)', 'public.fans_also_liked(uuid, integer)'] loop
+    if not has_function_privilege('service_role', fn, 'execute') then
+      raise exception 'service_role cannot execute %', fn;
+    end if;
+  end loop;
+  if not (select relrowsecurity from pg_class where oid = 'public.item_neighbors'::regclass) then
+    raise exception 'item_neighbors has RLS off';
+  end if;
+end $$;
+
+-- User a liked 1, 2, 3, 40, 4, 5, watched 3 and 6, and disliked 7; a watch
+-- of 7 is added here so the dislike has to win. The weights below give known
+-- sums: 10 = 0.5 + 0.1, 11 = 0.2 + 0.4, 12 = 0.3, 13 = 0.25 (from a watch),
+-- 16 = 0.05 (from the title with no embedding). 14 comes only from the
+-- disliked 7, 15 sums to -0.1, and 2 and 7 are titles user a already
+-- interacted with, so none of the three is returned.
+set role service_role;
+insert into public.interactions (user_id, movie_id, type, created_at)
+select '00000000-0000-0000-0000-0000000000a1', id, 'watch', now() from public.movies where tmdb_id = 7;
+create temporary table neighbor_load (movie integer, neighbor integer, weight real);
+insert into neighbor_load values
+  (1, 10, 0.5), (1, 11, 0.2), (1, 7, 0.8), (1, 2, 0.6), (2, 10, 0.1), (2, 12, 0.3),
+  (3, 11, 0.4), (6, 13, 0.25), (7, 14, 0.9), (4, 15, 0.1), (5, 15, -0.2), (40, 16, 0.05);
+do $$
+declare
+  rows jsonb;
+  loaded integer;
+  got jsonb;
+  bad record;
+begin
+  select jsonb_agg(jsonb_build_object('movie_id', a.id, 'neighbor_id', b.id, 'weight', l.weight))
+  into rows
+  from neighbor_load l
+  join public.movies a on a.tmdb_id = l.movie
+  join public.movies b on b.tmdb_id = l.neighbor;
+  loaded := public.replace_item_neighbors('ease-top20-test-1', rows);
+  if loaded <> 12 then raise exception 'loaded % neighbour rows, want 12', loaded; end if;
+
+  select jsonb_object_agg(m.tmdb_id, round(r.neighbor_score::numeric, 4))
+  into got
+  from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1') r
+  join public.movies m on m.id = r.id;
+  if got <> '{"10": 0.6, "11": 0.6, "12": 0.3, "13": 0.25, "16": 0.05}'::jsonb then
+    raise exception 'neighbour scores for user a: %', got;
+  end if;
+
+  -- Ordered by score; similarity is the clamped cosine to the taste vector.
+  for bad in
+    select r.*, lag(r.neighbor_score) over (order by r.ordinality) as previous_score,
+           greatest(0, least(1, 1 - (m.embedding <=> u.embedding))) as want_similarity
+    from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1') with ordinality as r
+    join public.movies m on m.id = r.id
+    cross join public.user_embeddings u
+    where u.user_id = '00000000-0000-0000-0000-0000000000a1'
+  loop
+    if bad.previous_score < bad.neighbor_score then raise exception 'neighbour results out of order'; end if;
+    if abs(bad.similarity - bad.want_similarity) > 1e-6 then
+      raise exception 'similarity % for %, want %', bad.similarity, bad.title, bad.want_similarity;
+    end if;
+  end loop;
+
+  if (select count(*) from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1', 2)) <> 2 then
+    raise exception 'match_count did not limit the results';
+  end if;
+  if exists (select 1 from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000b2')) then
+    raise exception 'a user with no history got neighbour results';
+  end if;
+  -- With no taste vector the similarity is 0, not null.
+  delete from public.user_embeddings where user_id = '00000000-0000-0000-0000-0000000000a1';
+  if exists (select 1 from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1')
+             where similarity is distinct from 0) then
+    raise exception 'similarity without a taste vector is not 0';
+  end if;
+  perform public.refresh_user_embedding('00000000-0000-0000-0000-0000000000a1');
+  delete from public.interactions
+  where user_id = '00000000-0000-0000-0000-0000000000a1' and type = 'watch'
+    and movie_id = (select id from public.movies where tmdb_id = 7);
+end $$;
+
+-- A load that fails leaves the previous model in place.
+do $$
+declare
+  good jsonb := (select jsonb_agg(jsonb_build_object('movie_id', movie_id, 'neighbor_id', neighbor_id, 'weight', weight))
+                 from public.item_neighbors);
+  t1 uuid := (select id from public.movies where tmdb_id = 1);
+  t2 uuid := (select id from public.movies where tmdb_id = 2);
+  attempt jsonb;
+  attempts jsonb[] := array[
+    -- an unknown title
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', gen_random_uuid(), 'weight', 0.1)),
+    -- a duplicate pair
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', t2, 'weight', 0.1),
+                      jsonb_build_object('movie_id', t1, 'neighbor_id', t2, 'weight', 0.2)),
+    -- a title as its own neighbour
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', t1, 'weight', 0.1)),
+    -- NaN and infinite weights
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', t2, 'weight', 'NaN')),
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', t2, 'weight', 'Infinity')),
+    -- a missing weight
+    jsonb_build_array(jsonb_build_object('movie_id', t1, 'neighbor_id', t2)),
+    -- not an array, and an empty one
+    jsonb_build_object('movie_id', t1),
+    '[]'::jsonb,
+    -- 21 neighbours for one title
+    (select jsonb_agg(jsonb_build_object('movie_id', t1, 'neighbor_id', id, 'weight', 0.1))
+     from (select id from public.movies where tmdb_id between 2 and 22) n)
+  ];
+begin
+  foreach attempt in array attempts loop
+    begin
+      perform public.replace_item_neighbors('ease-top20-bad', attempt);
+      raise exception 'bad load accepted: %', left(attempt::text, 120);
+    exception
+      when others then
+        if sqlerrm like 'bad load accepted%' then raise; end if;
+    end;
+  end loop;
+  begin
+    perform public.replace_item_neighbors(repeat('v', 61), good);
+    raise exception 'a 61-character model_version was accepted';
+  exception when check_violation then null;
+  end;
+  if (select count(*) from public.item_neighbors) <> 12
+     or exists (select 1 from public.item_neighbors where model_version <> 'ease-top20-test-1') then
+    raise exception 'a failed load changed item_neighbors';
+  end if;
+end $$;
+
+-- A second load replaces the first. It keeps 5's negative weight to 15.
+do $$
+declare
+  loaded integer;
+begin
+  loaded := public.replace_item_neighbors('ease-top20-test-2', (
+    select jsonb_agg(jsonb_build_object('movie_id', a.id, 'neighbor_id', b.id, 'weight', l.weight))
+    from neighbor_load l
+    join public.movies a on a.tmdb_id = l.movie
+    join public.movies b on b.tmdb_id = l.neighbor
+    where l.movie in (1, 5)));
+  if loaded <> 5 or (select count(*) from public.item_neighbors) <> 5
+     or exists (select 1 from public.item_neighbors where model_version <> 'ease-top20-test-2') then
+    raise exception 'the second load did not replace the first';
+  end if;
+end $$;
+
+-- fans_also_liked returns positive neighbours, strongest first, clamped to 1..20.
+set role anon;
+do $$
+declare
+  t1 uuid := (select id from public.movies where tmdb_id = 1);
+  got text;
+begin
+  select string_agg(f.title, ', ' order by ord) into got
+  from public.fans_also_liked(t1) with ordinality as f(id, title, genres, vote_average, poster_path, ord);
+  if got <> 'Title 7, Title 2, Title 10, Title 11' then raise exception 'fans_also_liked: %', got; end if;
+  if (select count(*) from public.fans_also_liked(t1, 0)) <> 1 then raise exception 'match_count 0 not clamped to 1'; end if;
+  if (select count(*) from public.fans_also_liked(t1, 2)) <> 2 then raise exception 'match_count 2 not applied'; end if;
+  if exists (select 1 from public.fans_also_liked((select id from public.movies where tmdb_id = 2))) then
+    raise exception 'a title with no stored neighbours got some';
+  end if;
+  if exists (select 1 from public.fans_also_liked((select id from public.movies where tmdb_id = 5))) then
+    raise exception 'fans_also_liked returned a negative neighbour';
+  end if;
+  begin
+    perform 1 from public.item_neighbors;
+    raise exception 'anon read item_neighbors';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;

@@ -2,11 +2,13 @@
 
 import math
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from cinematch_research import paths
 from cinematch_research.data.split import (
     SplitInputs,
     build_phase_split,
@@ -20,6 +22,8 @@ from cinematch_research.harness import (
     summarise_slice,
 )
 from cinematch_research.models.popularity import PopularityModel
+from cinematch_research.report import latest_results
+from cinematch_research.sasrec_harness import SASREC_CONFIG_PREFIX
 
 TUNING, TEST = split_phases(date(2022, 1, 1), date(2023, 1, 1))
 
@@ -148,6 +152,8 @@ def test_run_experiment_reports_every_slice_and_model(mask_recent: bool):
         validation = report["tuning"][variant]["validation"]
         best = max(validation, key=lambda l2: validation[l2]["ndcg@10"])
         assert report["tuning"][variant]["selected_lambda"] == float(best)
+        # A two-value grid has no interior.
+        assert report["tuning"][variant]["interior"] is False
     main = report["test"]["main"]
     assert set(main["models"]) == {"popularity", "ease", "ease_top20"}
     for metrics in main["models"].values():
@@ -172,3 +178,28 @@ def test_run_experiment_reports_every_slice_and_model(mask_recent: bool):
     assert run_experiment(config(mask_recent=mask_recent), inputs)["test"] == (
         report["test"]
     )
+
+
+@pytest.mark.parametrize(
+    "config_path",
+    sorted(
+        config_path
+        for config_path in paths.CONFIGS_DIR.glob("*.toml")
+        if not config_path.name.startswith(SASREC_CONFIG_PREFIX)
+    ),
+    ids=lambda config_path: config_path.stem,
+)
+def test_committed_baseline_results_picked_an_interior_lambda(config_path: Path):
+    experiment = ExperimentConfig.from_toml(config_path)
+    committed = latest_results(paths.RESULTS_DIR)
+    assert experiment.name in committed, f"no results file for {experiment.name}"
+    result = committed[experiment.name]
+    for variant, grid in (
+        ("ease", experiment.ease_lambdas),
+        ("ease_top20", experiment.top20_lambdas),
+    ):
+        tuning = result["tuning"][variant]
+        # The results must come from the grid the config holds now.
+        assert sorted(float(l2) for l2 in tuning["validation"]) == sorted(grid)
+        assert tuning["interior"], f"{experiment.name} {variant} is on the grid edge"
+        assert min(grid) < tuning["selected_lambda"] < max(grid)

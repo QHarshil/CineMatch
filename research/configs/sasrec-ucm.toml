@@ -1,0 +1,21 @@
+# SASRec with full-softmax cross-entropy on ucm, item IDs only.
+name = "sasrec-ucm"
+# Universe, split dates, bootstrap and EASE grids come from configs/ucm.toml.
+baseline = "ucm"
+
+[sasrec]
+dim = 64
+blocks = 2
+heads = 2
+max_length = 50
+batch_size = 256
+
+[tuning]
+learning_rates = [0.0005, 0.001, 0.002]
+dropouts = [0.1, 0.3, 0.5]
+max_epochs = 60
+patience = 3
+seed = 1
+
+[test]
+seeds = [1, 2, 3]

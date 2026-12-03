@@ -33,6 +33,7 @@ from cinematch_research.bootstrap import paired_difference_ci, percentile_ci
 from cinematch_research.data.split import (
     EvaluationSlice,
     PhaseSplit,
+    RaggedItems,
     SplitInputs,
     build_phase_split,
     load_split_inputs,
@@ -50,6 +51,7 @@ from cinematch_research.models.ease import (
     EaseModel,
     ease_weights,
     gram_matrix,
+    is_interior,
     prune_to_top_neighbors,
     select_lambda,
 )
@@ -62,9 +64,13 @@ PAIRED_METRICS = ("recall@10", "ndcg@10")
 
 
 class Scorer(Protocol):
-    """Anything that turns a batch of binary history rows into item scores."""
+    """Anything that turns a batch of histories into item scores.
 
-    def score(self, histories: sparse.csr_matrix) -> np.ndarray:
+    Models get binary ``(users, items)`` rows, unless they set
+    ``reads_sequences``, in which case they get the time-ordered lists.
+    """
+
+    def score(self, histories: sparse.csr_matrix | RaggedItems) -> np.ndarray:
         """Return a writable ``(users, items)`` score array."""
 
 
@@ -132,11 +138,19 @@ def rank_slice(
     batch_size: int,
 ) -> np.ndarray:
     """Rank the full catalog for every user in a slice, minus their exclusions."""
-    histories = evaluation.histories.to_csr(n_items)
+    reads_sequences = getattr(model, "reads_sequences", False)
+    histories = (
+        evaluation.histories
+        if reads_sequences
+        else evaluation.histories.to_csr(n_items)
+    )
     ranked = np.full((len(evaluation), top_n), -1, dtype=np.int32)
     for start in range(0, len(evaluation), batch_size):
         stop = min(start + batch_size, len(evaluation))
-        scores = model.score(histories[start:stop])
+        batch = (
+            histories.rows(start, stop) if reads_sequences else histories[start:stop]
+        )
+        scores = model.score(batch)
         offsets = evaluation.exclusions.offsets
         excluded = evaluation.exclusions.items[offsets[start] : offsets[stop]]
         rows = np.repeat(
@@ -257,8 +271,16 @@ def tune_ease(phase_split: PhaseSplit, config: ExperimentConfig) -> dict:
         best, _ = select_lambda(
             grid, lambda l2: validation[variant][l2][SELECTION_METRIC]
         )
+        interior = is_interior(grid, best)
+        if not interior:
+            print(
+                f"warning: {config.name} {variant} picked lambda {best:g} at the "
+                f"edge of its grid {min(grid):g} to {max(grid):g}",
+                file=sys.stderr,
+            )
         tuning[variant] = {
             "selected_lambda": best,
+            "interior": interior,
             "validation": {str(l2): validation[variant][l2] for l2 in grid},
         }
     return tuning
@@ -382,11 +404,16 @@ def hardware_report() -> dict:
     }
 
 
+CODE_PATHS = ("research/cinematch_research", "research/configs")
+
+
 def git_state() -> dict:
-    """Current commit, and whether the package or configs differ from it.
+    """Current commit, the tree ids of the code, and whether the code differs.
 
     Result files are left out of the check, so earlier runs in the same
-    session do not mark later ones as dirty.
+    session do not mark later ones as dirty. The tree ids stay valid when a
+    results file is added to the commit afterwards: any commit whose package
+    and configs have these ids ran the same code.
     """
 
     def git(*args: str) -> str:
@@ -400,15 +427,8 @@ def git_state() -> dict:
 
     return {
         "commit": git("rev-parse", "HEAD"),
-        "code_dirty": bool(
-            git(
-                "status",
-                "--porcelain",
-                "--",
-                "research/cinematch_research",
-                "research/configs",
-            )
-        ),
+        "code_trees": {path: git("rev-parse", f"HEAD:{path}") for path in CODE_PATHS},
+        "code_dirty": bool(git("status", "--porcelain", "--", *CODE_PATHS)),
     }
 
 

@@ -1,0 +1,23 @@
+# SASRec with full-softmax cross-entropy on u20k, item IDs only.
+name = "sasrec-u20k"
+# Universe, split dates, bootstrap and EASE grids come from configs/u20k.toml.
+baseline = "u20k"
+
+[sasrec]
+dim = 128
+blocks = 2
+heads = 2
+max_length = 50
+batch_size = 256
+
+# One epoch takes about two minutes on an M4 Pro, so dropout gets two
+# values here against three on ucm.
+[tuning]
+learning_rates = [0.0005, 0.001, 0.002]
+dropouts = [0.1, 0.3]
+max_epochs = 40
+patience = 3
+seed = 1
+
+[test]
+seeds = [1, 2, 3]

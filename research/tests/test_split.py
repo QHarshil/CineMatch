@@ -106,6 +106,49 @@ def test_no_event_at_or_after_the_cutoff_reaches_model_inputs(phase, mask_recent
         assert cutoff_item not in main.histories.row(position)
 
 
+@pytest.mark.parametrize("phase", [TUNING, TEST], ids=lambda phase: phase.name)
+def test_training_sequences_hold_the_training_matrix_in_time_order(phase):
+    ratings = random_ratings(seed=4)
+    movie_ids = np.arange(1, 42, dtype=np.int32)
+    phase_split = build_phase_split(ratings, phase, movie_ids, years_for(movie_ids))
+    sequences = phase_split.training_sequences
+    events = event_lookup(ratings)
+
+    assert len(sequences) == phase_split.training_user_ids.size
+    as_matrix = sequences.to_csr(phase_split.n_items)
+    assert (as_matrix != phase_split.training_matrix).nnz == 0
+    for row, user in enumerate(phase_split.training_user_ids):
+        moments = [
+            (events[(int(user), int(phase_split.item_ids[item]))][1], int(item))
+            for item in sequences.row(row)
+        ]
+        assert moments == sorted(moments)
+        assert all(moment < phase.cutoff for moment, _ in moments)
+
+
+def test_to_csr_leaves_the_lists_in_time_order():
+    lists = split.RaggedItems(
+        offsets=np.array([0, 3, 5]), items=np.array([7, 2, 5, 4, 1], dtype=np.int32)
+    )
+    matrix = lists.to_csr(8)
+    assert matrix[0].indices.tolist() == [2, 5, 7]
+    assert lists.items.tolist() == [7, 2, 5, 4, 1]
+
+
+def test_rows_returns_a_run_of_lists_in_order():
+    phase_split = build_phase_split(
+        random_ratings(seed=4),
+        TEST,
+        np.arange(1, 42, dtype=np.int32),
+        years_for(range(1, 42)),
+    )
+    sequences = phase_split.training_sequences
+    part = sequences.rows(2, 5)
+    assert len(part) == 3
+    for offset in range(3):
+        assert part.row(offset).tolist() == sequences.row(2 + offset).tolist()
+
+
 def test_history_keeps_the_last_fifty_with_movie_id_tie_breaks():
     shared_time = at("2021-03-01")
     rows = [(1, movie, 5.0, shared_time) for movie in range(1, 53)]
@@ -208,6 +251,46 @@ def test_masked_recent_titles_stay_as_cold_targets():
     cold = masked.slices["cold"]
     assert sorted(masked.item_ids[cold.targets.row(0)].tolist()) == [3, 12]
     assert masked.regime()["main_cold_targets"] == 2
+
+
+def ragged_equal(first, second) -> bool:
+    return np.array_equal(first.offsets, second.offsets) and np.array_equal(
+        first.items, second.items
+    )
+
+
+@pytest.mark.parametrize("phase", [TUNING, TEST], ids=lambda phase: phase.name)
+def test_masking_changes_model_inputs_but_not_who_is_scored_or_on_what(phase):
+    # User 500's only positive before the cutoff is on a masked title, so
+    # masked models see no history for them. They still had one, so they
+    # stay in main instead of moving to onboarding with different targets.
+    extra = [(500, 5, 5.0, phase.cutoff - 30 * 86_400)]
+    extra += [(500, movie, 4.0, phase.cutoff + movie) for movie in range(10, 18)]
+    ratings = pd.concat(
+        [random_ratings(seed=9), ratings_frame(extra)], ignore_index=True
+    )
+    movie_ids = np.arange(1, 42, dtype=np.int32)
+    years = years_for(movie_ids, recent={5, 6})
+    plain = build_phase_split(ratings, phase, movie_ids, years, mask_recent=False)
+    masked = build_phase_split(ratings, phase, movie_ids, years, mask_recent=True)
+
+    # Cold targets depend on what models see, so only the cold slice may
+    # differ between the variants.
+    for slice_name in ("main", "onboarding"):
+        first, second = plain.slices[slice_name], masked.slices[slice_name]
+        assert np.array_equal(first.user_ids, second.user_ids), slice_name
+        assert ragged_equal(first.targets, second.targets), slice_name
+        assert ragged_equal(first.exclusions, second.exclusions), slice_name
+    assert ragged_equal(
+        plain.slices["onboarding"].histories, masked.slices["onboarding"].histories
+    )
+
+    main = masked.slices["main"]
+    assert 500 in main.user_ids
+    assert 500 not in masked.slices["onboarding"].user_ids
+    row = int(np.searchsorted(main.user_ids, 500))
+    assert main.histories.row(row).size == 0
+    assert plain.item_ids[plain.slices["main"].histories.row(row)].tolist() == [5]
 
 
 def test_training_matrix_needs_five_positives():

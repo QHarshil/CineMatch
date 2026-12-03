@@ -7,9 +7,12 @@ import pytest
 
 from cinematch_research.report import (
     END_MARKER,
+    SASREC_END_MARKER,
+    SASREC_START_MARKER,
     START_MARKER,
     latest_results,
     render_results,
+    render_sasrec,
     update_readme,
 )
 
@@ -81,3 +84,84 @@ def test_update_readme_replaces_only_the_marked_section(tmp_path: Path):
     readme.write_text("no markers")
     with pytest.raises(ValueError):
         update_readme(readme, "new table")
+
+
+def test_update_readme_leaves_the_other_section_alone(tmp_path: Path):
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        f"{START_MARKER}\nbaseline\n{END_MARKER}\n"
+        f"{SASREC_START_MARKER}\nold\n{SASREC_END_MARKER}\n"
+    )
+    update_readme(readme, "sasrec", SASREC_START_MARKER, SASREC_END_MARKER)
+    assert readme.read_text() == (
+        f"{START_MARKER}\nbaseline\n{END_MARKER}\n"
+        f"{SASREC_START_MARKER}\nsasrec\n{SASREC_END_MARKER}\n"
+    )
+
+
+def sasrec_experiment(run_date: str, low: float) -> dict:
+    metrics = {
+        "recall@10": interval(0.22),
+        "ndcg@10": interval(0.18),
+        "recall@50": interval(0.47),
+    }
+    difference = {"estimate": 0.01, "low": low, "high": 0.02}
+    differences = {
+        f"{model} - {reference}": {"recall@10": difference, "ndcg@10": difference}
+        for model in ("sasrec", "sasrec_seed1", "sasrec_seed2", "sasrec_seed3")
+        for reference in ("ease", "ease_top20")
+    }
+    evaluation = {
+        "users": 4126,
+        "models": {name: metrics for name in ("ease", "ease_top20", "sasrec")},
+        "paired_differences": differences,
+    }
+    return {
+        "kind": "sasrec",
+        "config": "sasrec-ucm",
+        "date": run_date,
+        "settings": {"seeds": [1, 2, 3]},
+        "test": {"main": evaluation, "onboarding": evaluation},
+        "sasrec_tuning": {
+            "selected": {
+                "learning_rate": 0.001,
+                "dropout": 0.3,
+                "best_epoch": 12,
+                "validation_ndcg@10": 0.1712,
+            }
+        },
+        "refit": {"training_windows": 170000},
+        "gate": {"passes": low > 0},
+        "runtime": {"total_seconds": 7200.0},
+        "hardware": {
+            "cpu": "Test CPU",
+            "memory_gb": 24.0,
+            "torch": "2.15.0",
+            "device": "mps",
+        },
+    }
+
+
+def test_latest_results_keeps_baseline_and_sasrec_files_apart(tmp_path: Path):
+    (tmp_path / "ucm-2026-12-02.json").write_text(
+        json.dumps(experiment("ucm", "2026-12-02", 0.2))
+    )
+    (tmp_path / "sasrec-ucm-2026-12-03.json").write_text(
+        json.dumps(sasrec_experiment("2026-12-03", 0.004))
+    )
+    assert list(latest_results(tmp_path)) == ["ucm"]
+    assert list(latest_results(tmp_path, kind="sasrec")) == ["sasrec-ucm"]
+
+
+def test_sasrec_tables_show_paired_differences_and_the_gate():
+    markdown = render_sasrec({"sasrec-ucm": sasrec_experiment("2026-12-03", 0.004)})
+    assert "| sasrec-ucm | main | 4,126 | SASRec | 0.220 [0.210, 0.230] |" in markdown
+    assert (
+        "| sasrec-ucm | main | SASRec - EASE top-20 | +0.010 [+0.004, +0.020] |"
+        in markdown
+    )
+    assert "+0.010, +0.010, +0.010" in markdown
+    assert "| sasrec-ucm | 170,000 | 0.001 | 0.3 | 12 | 0.1712 | passes |" in markdown
+    failing = render_sasrec({"sasrec-ucm": sasrec_experiment("2026-12-03", -0.002)})
+    assert "| 0.1712 | fails |" in failing
+    assert render_sasrec({}) == "No SASRec result files yet."

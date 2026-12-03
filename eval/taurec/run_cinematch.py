@@ -11,6 +11,7 @@ import offline_env  # must scrub credentials before litellm or tau_rec load
 
 import argparse
 import asyncio
+import hashlib
 import ipaddress
 import json
 import logging
@@ -58,6 +59,8 @@ SIMULATOR_MODEL = "ollama_chat/gemma3:12b"
 # litellm maps any reasoning_effort outside low, medium and high to
 # `think: false` for ollama_chat (OllamaChatConfig.map_openai_params).
 AGENT_REASONING_EFFORT = "none"
+# UserSimulator.respond's own value.
+SIMULATOR_TEMPERATURE = 1.0
 MAX_TURNS = 20
 PASS_KS = (1, 2, 4)
 ARMS = ("stock", "go", "go-policy", "go-ask", "langgraph")
@@ -180,17 +183,28 @@ def system_prompt_for(task: Task, policy_text: str) -> str:
     )
 
 
-class LocalUserSimulator(UserSimulator):
-    """τ-Rec's simulator at temperature 0 on its own Ollama server.
+def simulator_seed(task_id: str, trial: int) -> int:
+    """The simulator's sampling seed for one trial. Each trial of a task gets
+    its own seed, so trials still differ, and every arm gets the same seed for
+    the same task and trial, so a rerun repeats the simulator's draws."""
+    digest = hashlib.sha256(f"{task_id}/{trial}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
 
-    UserSimulator.respond hard-codes temperature 1.0 and takes no api_base, so
-    this is its body with those two changes. The api_base passed here takes
+
+class LocalUserSimulator(UserSimulator):
+    """τ-Rec's simulator on its own Ollama server, with a seed per trial.
+
+    UserSimulator.respond takes no api_base or seed, so this is its body with
+    those two added. It keeps upstream's temperature 1.0, which is where the
+    variance between trials comes from; at 0 the trials of a task would repeat
+    each other and pass^k would measure nothing. The api_base passed here takes
     precedence over OLLAMA_API_BASE, which points at the agent's server.
     """
 
-    def __init__(self, model: str, task: Task, api_base: str) -> None:
+    def __init__(self, model: str, task: Task, api_base: str, seed: int) -> None:
         super().__init__(model=model, task=task)
         self.api_base = api_base
+        self.seed = seed
 
     async def respond(self, conversation: list[Message]) -> Message:
         """The simulated user's next message."""
@@ -201,7 +215,8 @@ class LocalUserSimulator(UserSimulator):
         kwargs = {
             "model": self.model,
             "messages": messages,
-            "temperature": 0.0,
+            "temperature": SIMULATOR_TEMPERATURE,
+            "seed": self.seed,
             "api_base": self.api_base,
         }
         for attempt in range(MAX_RETRIES):
@@ -254,7 +269,7 @@ class RunConfig:
     read_timeout_s: float = 600.0
 
 
-SimulatorFactory = Callable[[Task], Any]
+SimulatorFactory = Callable[[Task, int], Any]
 ToolKitFactory = Callable[[Task], Any]
 
 
@@ -280,8 +295,11 @@ class Runner:
         self.evaluator = CombinedEvaluator(catalog)
         search = CatalogSearch(catalog)
         self._simulator_factory = simulator_factory or (
-            lambda task: LocalUserSimulator(
-                SIMULATOR_MODEL, task, config.simulator_base_url
+            lambda task, trial: LocalUserSimulator(
+                SIMULATOR_MODEL,
+                task,
+                config.simulator_base_url,
+                simulator_seed(task.id, trial),
             )
         )
         self._toolkit_factory = toolkit_factory or (
@@ -357,7 +375,7 @@ class Runner:
         toolkit = self._toolkit_factory(task)
         agent = self._agent_for(task, trial, toolkit)
         orchestrator = Orchestrator(
-            agent, self._simulator_factory(task), toolkit, max_turns=MAX_TURNS
+            agent, self._simulator_factory(task, trial), toolkit, max_turns=MAX_TURNS
         )
         tokens_before = costlib.snapshot()
         started = time.perf_counter()
@@ -686,6 +704,8 @@ def main(argv: list[str] | None = None) -> None:
         "agent_model": AGENT_MODEL,
         "agent_reasoning_effort": AGENT_REASONING_EFFORT,
         "simulator_model": SIMULATOR_MODEL,
+        "simulator_temperature": SIMULATOR_TEMPERATURE,
+        "simulator_seed": "sha256(<task>/<trial>)[:4] & 0x7fffffff",
         "agent_base_url": args.agent_base_url,
         "simulator_base_url": args.simulator_base_url,
         "bridge_command": args.bridge.command if args.bridge else None,

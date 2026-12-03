@@ -318,7 +318,7 @@ def test_bridge_arm_restarts_after_a_crash_and_scores_it_zero(
         config,
         catalog,
         POLICY_TEXT,
-        simulator_factory=lambda t: ScriptedUser(["Something to watch tonight"]),
+        simulator_factory=lambda t, n: ScriptedUser(["Something to watch tonight"]),
         toolkit_factory=lambda t: FakeToolKit(
             {
                 "search_catalog": search_result("m1", "m2"),
@@ -465,7 +465,10 @@ def test_stock_arm_sends_each_model_to_its_server(
     )
     [simulator_chat] = simulator_server.chats()
     assert simulator_chat["model"] == "gemma3:12b"
-    assert simulator_chat["options"]["temperature"] == 0.0
+    assert simulator_chat["options"]["temperature"] == 1.0
+    assert simulator_chat["options"]["seed"] == run_cinematch.simulator_seed(
+        "task_a", 0
+    )
     assert "think" not in simulator_chat
 
     [line] = (config.out_dir / "trials.jsonl").read_text().splitlines()
@@ -476,3 +479,15 @@ def test_stock_arm_sends_each_model_to_its_server(
         "simulator": {"input_tokens": 1200, "output_tokens": 30},
     }
     assert summary["pass_k"]["pass^1"]["score"] == 1.0
+
+
+def test_simulator_seed_differs_by_trial_and_repeats_by_task() -> None:
+    seeds = {run_cinematch.simulator_seed("task_001", trial) for trial in range(4)}
+    assert len(seeds) == 4
+    assert run_cinematch.simulator_seed("task_001", 2) == run_cinematch.simulator_seed(
+        "task_001", 2
+    )
+    assert run_cinematch.simulator_seed("task_002", 0) != run_cinematch.simulator_seed(
+        "task_001", 0
+    )
+    assert all(0 <= seed < 2**31 for seed in seeds)

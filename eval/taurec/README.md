@@ -27,7 +27,7 @@ in the turn before).
 
 Every arm gets τ-Rec's tool definitions and system prompt unchanged, the
 agent model `qwen3:8b` at temperature 0 with thinking off, and the simulator
-`gemma3:12b` at temperature 0.
+`gemma3:12b` at τ-Rec's temperature 1.0 with a seed per task and trial.
 
 ## Bridge protocol
 
@@ -262,9 +262,13 @@ The stock arm is τ-Rec's `LiteLLMAgent` on `ollama_chat/qwen3:8b` with
 `reasoning_effort="none"`. litellm 1.83.0 maps any value other than `low`,
 `medium` or `high` to `think: false` for `ollama_chat`
 (`OllamaChatConfig.map_openai_params`) and sends it at the top level of
-`/api/chat`. `UserSimulator.respond` hard-codes temperature 1.0, so the
-runner's subclass copies it with temperature 0 and the simulator's own
-`api_base`.
+`/api/chat`. `UserSimulator.respond` takes no `api_base` or seed, so the
+runner's subclass copies it and adds both. It keeps the upstream temperature
+1.0, since the simulator is where trials of a task differ. The seed is the
+first 4 bytes of `sha256("<task>/<trial>")`, masked to 31 bits: each trial gets
+its own draws, and every arm gets the same seed for the same task and trial.
+Ollama's sampling is deterministic for a fixed seed and prompt on one machine,
+so a rerun repeats a trial unless the agent's replies change.
 
 Before litellm or τ-Rec loads, the runner drops every environment variable
 whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It
@@ -308,6 +312,6 @@ The tests need neither network nor Ollama. `tests/fake_bridge.py` is a
 scripted bridge keyed by `run_id`, so a script survives a restart, and
 `tests/fakes.py` has a toolkit with canned results and a scripted user. The
 stock-arm test runs against two loopback HTTP servers that answer as Ollama's
-`/api/chat` does. It checks that each model reaches its own server at
-temperature 0 and that the agent's request has `think: false`. The import
+`/api/chat` does. It checks that each model reaches its own server, the agent
+at temperature 0 with `think: false` and the simulator at 1.0 with its seed. The import
 test runs the runner in a subprocess with fake keys in its environment.

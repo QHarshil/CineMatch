@@ -169,11 +169,16 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 // conversation builds the model input: instructions with the preference
 // snapshot, then recent turns.
 func (a *Agent) conversation(turns []Turn, snapshot string) []llm.Message {
+	return messagesFor(systemPrompt(a.now())+snapshot, turns)
+}
+
+// messagesFor is the system message followed by the last historyTurns turns.
+func messagesFor(system string, turns []Turn) []llm.Message {
 	if len(turns) > historyTurns {
 		turns = turns[len(turns)-historyTurns:]
 	}
 	messages := make([]llm.Message, 0, len(turns)+1)
-	messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: systemPrompt(a.now()) + snapshot})
+	messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: system})
 	for _, t := range turns {
 		role := llm.RoleUser
 		if t.Role == assistantTurns {

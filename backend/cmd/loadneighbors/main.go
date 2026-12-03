@@ -41,12 +41,20 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 // neighborFile is the export's JSON document.
 type neighborFile struct {
-	ModelVersion  string            `json:"model_version"`
-	Source        string            `json:"source"`
-	Lambda        float64           `json:"lambda"`
-	TrainedBefore string            `json:"trained_before"`
-	Titles        int               `json:"titles"`
-	Neighbors     []db.ItemNeighbor `json:"neighbors"`
+	ModelVersion  string        `json:"model_version"`
+	Source        string        `json:"source"`
+	Lambda        float64       `json:"lambda"`
+	TrainedBefore string        `json:"trained_before"`
+	Titles        int           `json:"titles"`
+	Neighbors     []neighborRow `json:"neighbors"`
+}
+
+// neighborRow is one exported weight. Weight is a pointer so a missing or
+// null weight is an error; a plain float64 would decode it as 0.
+type neighborRow struct {
+	MovieID    string   `json:"movie_id"`
+	NeighborID string   `json:"neighbor_id"`
+	Weight     *float64 `json:"weight"`
 }
 
 type neighborStore interface {
@@ -91,9 +99,13 @@ func run(ctx context.Context, args []string, out io.Writer, connect func() (neig
 	if err != nil {
 		return fmt.Errorf("%s: %w", *path, err)
 	}
-	titles := titlesWithNeighbors(file.Neighbors)
+	rows := make([]db.ItemNeighbor, len(file.Neighbors))
+	for i, row := range file.Neighbors {
+		rows[i] = db.ItemNeighbor{MovieID: row.MovieID, NeighborID: row.NeighborID, Weight: *row.Weight}
+	}
+	titles := titlesWithNeighbors(rows)
 	fmt.Fprintf(out, "%s: %d neighbours over %d titles (%s, lambda %g, trained before %s)\n",
-		file.ModelVersion, len(file.Neighbors), titles, file.Source, file.Lambda, file.TrainedBefore)
+		file.ModelVersion, len(rows), titles, file.Source, file.Lambda, file.TrainedBefore)
 	if *dryRun {
 		return nil
 	}
@@ -101,19 +113,19 @@ func run(ctx context.Context, args []string, out io.Writer, connect func() (neig
 	if err != nil {
 		return err
 	}
-	loaded, err := store.ReplaceItemNeighbors(ctx, file.ModelVersion, file.Neighbors)
+	loaded, err := store.ReplaceItemNeighbors(ctx, file.ModelVersion, rows)
 	if err != nil {
 		return err
 	}
-	if loaded != len(file.Neighbors) {
-		return fmt.Errorf("stored %d rows, sent %d", loaded, len(file.Neighbors))
+	if loaded != len(rows) {
+		return fmt.Errorf("stored %d rows, sent %d", loaded, len(rows))
 	}
 	fmt.Fprintf(out, "loaded %d rows as %s\n", loaded, file.ModelVersion)
 	return nil
 }
 
-// readNeighborFile decodes and checks an export. Unknown fields are errors,
-// so a renamed field in the export fails here and not as zero weights.
+// readNeighborFile decodes and checks an export. Unknown fields and missing
+// weights are errors, so a renamed field fails here and not as zero weights.
 func readNeighborFile(r io.Reader) (neighborFile, error) {
 	decoder := json.NewDecoder(r)
 	decoder.DisallowUnknownFields()
@@ -137,10 +149,12 @@ func readNeighborFile(r io.Reader) (neighborFile, error) {
 		switch {
 		case !uuidPattern.MatchString(row.MovieID) || !uuidPattern.MatchString(row.NeighborID):
 			return neighborFile{}, fmt.Errorf("row %d: ids must be lowercase UUIDs", i)
+		case row.Weight == nil:
+			return neighborFile{}, fmt.Errorf("row %d: weight is missing", i)
 		case row.MovieID == row.NeighborID:
 			return neighborFile{}, fmt.Errorf("row %d: a title cannot be its own neighbour", i)
-		case math.Abs(row.Weight) > maxAbsoluteWeight:
-			return neighborFile{}, fmt.Errorf("row %d: weight %v is outside ±%d", i, row.Weight, maxAbsoluteWeight)
+		case math.Abs(*row.Weight) > maxAbsoluteWeight:
+			return neighborFile{}, fmt.Errorf("row %d: weight %v is outside ±%d", i, *row.Weight, maxAbsoluteWeight)
 		case seen[pair{row.MovieID, row.NeighborID}]:
 			return neighborFile{}, fmt.Errorf("row %d: repeats a neighbour pair", i)
 		}

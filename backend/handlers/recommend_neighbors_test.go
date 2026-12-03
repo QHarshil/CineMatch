@@ -136,6 +136,22 @@ func TestRecommendKeepsStageOneWhenNeighboursAddNothing(t *testing.T) {
 	}
 }
 
+// Neighbours that only confirm Stage 1 titles reorder them but add none, so
+// the feed still says knn.
+func TestRecommendNeighboursThatAddNoTitleKeepTheKnnLabel(t *testing.T) {
+	var ranked []string
+	feed, err := handlers.NewRecommendationPipeline(knnStore(knnCandidate("b", 0.8), knnCandidate("a", 0.9)),
+		recordingRanker(&ranked), &stubCache{},
+		handlers.WithNeighborRetrieval(neighborsReturning([]db.NeighborCandidate{neighborCandidate("a", 0.9, 1)}, nil))).
+		Recommend(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ranked, []string{"a", "b"}) || feed.Retrieval != "knn" {
+		t.Errorf("ranker got %v, retrieval %q", ranked, feed.Retrieval)
+	}
+}
+
 func TestRecommendWithoutNeighbourRetrievalSaysKnn(t *testing.T) {
 	feed, err := handlers.NewRecommendationPipeline(knnStore(knnCandidate("a", 0.9)), successRanker(), &stubCache{}).
 		Recommend(context.Background(), "user-1")

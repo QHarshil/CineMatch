@@ -147,8 +147,11 @@ func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (
 	if neighborsErr != nil {
 		slog.Warn("neighbour retrieval failed, using stage-1 candidates only", "error", neighborsErr)
 	} else if len(neighbors) > 0 {
-		candidates = fuseCandidates(candidates, neighbors, retrievalCandidateCount)
-		retrieval = "knn+neighbors"
+		var added int
+		candidates, added = fuseCandidates(candidates, neighbors, retrievalCandidateCount)
+		if added > 0 {
+			retrieval = "knn+neighbors"
+		}
 	}
 	if statsErr != nil {
 		slog.Warn("failed to load user stats for ranker, using defaults", "error", statsErr)
@@ -178,28 +181,30 @@ func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (
 // fuseCandidates merges the taste-vector list and the neighbour list by
 // reciprocal rank fusion and keeps the best n. Both lists carry the same
 // cosine to the taste vector, so a title in both keeps one candidate. Ties go
-// to the lower movie ID so the order is stable.
-func fuseCandidates(knn []db.MovieCandidate, neighbors []db.NeighborCandidate, n int) []db.MovieCandidate {
+// to the lower movie ID so the order is stable. added counts the kept titles
+// that only the neighbour list found.
+func fuseCandidates(knn []db.MovieCandidate, neighbors []db.NeighborCandidate, n int) (fusedList []db.MovieCandidate, added int) {
 	type fused struct {
 		candidate db.MovieCandidate
 		score     float64
+		fromKNN   bool
 	}
 	byID := make(map[string]*fused, len(knn)+len(neighbors))
 	order := make([]*fused, 0, len(knn)+len(neighbors))
-	add := func(c db.MovieCandidate, rank int) {
+	add := func(c db.MovieCandidate, rank int, fromKNN bool) {
 		f, ok := byID[c.ID]
 		if !ok {
-			f = &fused{candidate: c}
+			f = &fused{candidate: c, fromKNN: fromKNN}
 			byID[c.ID] = f
 			order = append(order, f)
 		}
 		f.score += 1 / float64(rrfK+rank+1)
 	}
 	for rank, c := range knn {
-		add(c, rank)
+		add(c, rank, true)
 	}
 	for rank, c := range neighbors {
-		add(c.MovieCandidate, rank)
+		add(c.MovieCandidate, rank, false)
 	}
 	slices.SortStableFunc(order, func(a, b *fused) int {
 		if c := cmp.Compare(b.score, a.score); c != 0 {
@@ -207,11 +212,14 @@ func fuseCandidates(knn []db.MovieCandidate, neighbors []db.NeighborCandidate, n
 		}
 		return cmp.Compare(a.candidate.ID, b.candidate.ID)
 	})
-	out := make([]db.MovieCandidate, 0, min(n, len(order)))
+	fusedList = make([]db.MovieCandidate, 0, min(n, len(order)))
 	for _, f := range order[:min(n, len(order))] {
-		out = append(out, f.candidate)
+		fusedList = append(fusedList, f.candidate)
+		if !f.fromKNN {
+			added++
+		}
 	}
-	return out
+	return fusedList, added
 }
 
 // coldStart serves popular titles to a user without a taste vector. The

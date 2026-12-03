@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,11 +52,8 @@ func TestReadNeighborFileAcceptsTheExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.ModelVersion != "ease-top20-test" || len(file.Neighbors) != 3 || file.Neighbors[1].Weight != 0.25 {
+	if file.ModelVersion != "ease-top20-test" || len(file.Neighbors) != 3 || *file.Neighbors[1].Weight != 0.25 {
 		t.Fatalf("decoded %+v", file)
-	}
-	if got := titlesWithNeighbors(file.Neighbors); got != 2 {
-		t.Fatalf("titles with neighbours = %d, want 2", got)
 	}
 }
 
@@ -79,6 +77,8 @@ func TestReadNeighborFileRejects(t *testing.T) {
 		"21 for a title": neighborJSON("v1", tooMany...),
 		"not an object":  `[]`,
 		"weight as text": neighborJSON("v1", `{"movie_id":"00000000-0000-0000-0000-000000000001","neighbor_id":"00000000-0000-0000-0000-000000000002","weight":"NaN"}`),
+		"no weight":      neighborJSON("v1", `{"movie_id":"00000000-0000-0000-0000-000000000001","neighbor_id":"00000000-0000-0000-0000-000000000002"}`),
+		"null weight":    neighborJSON("v1", `{"movie_id":"00000000-0000-0000-0000-000000000001","neighbor_id":"00000000-0000-0000-0000-000000000002","weight":null}`),
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -101,8 +101,13 @@ func TestRunLoadsTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.version != "ease-top20-test" || len(store.rows) != 3 {
-		t.Fatalf("store got %q with %d rows", store.version, len(store.rows))
+	want := []db.ItemNeighbor{
+		{MovieID: "00000000-0000-0000-0000-000000000001", NeighborID: "00000000-0000-0000-0000-000000000002", Weight: 0.5},
+		{MovieID: "00000000-0000-0000-0000-000000000001", NeighborID: "00000000-0000-0000-0000-000000000003", Weight: 0.25},
+		{MovieID: "00000000-0000-0000-0000-000000000002", NeighborID: "00000000-0000-0000-0000-000000000001", Weight: 0.125},
+	}
+	if store.version != "ease-top20-test" || !slices.Equal(store.rows, want) {
+		t.Fatalf("store got %q with %+v", store.version, store.rows)
 	}
 	if !strings.Contains(out.String(), "loaded 3 rows as ease-top20-test") {
 		t.Fatalf("output %q", out.String())

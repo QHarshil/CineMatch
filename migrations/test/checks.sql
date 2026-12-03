@@ -586,17 +586,44 @@ begin
     end if;
   end loop;
 
-  if (select count(*) from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1', 2)) <> 2 then
-    raise exception 'match_count did not limit the results';
+  -- Fixed cases for the clamp: 10 points away from the taste vector (cosine
+  -- -1), 11 along it (1), and 12 is all zeros, where pgvector returns NaN.
+  create temporary table saved_embeddings on commit drop as
+    select id, embedding from public.movies where tmdb_id in (10, 11, 12);
+  update public.movies m set embedding = (
+    select (array_agg(-v order by n))::vector
+    from public.user_embeddings u, unnest(u.embedding::real[]) with ordinality as e(v, n)
+    where u.user_id = '00000000-0000-0000-0000-0000000000a1')
+  where m.tmdb_id = 10;
+  update public.movies m set embedding = u.embedding
+  from public.user_embeddings u
+  where u.user_id = '00000000-0000-0000-0000-0000000000a1' and m.tmdb_id = 11;
+  update public.movies set embedding = array_fill(0::real, array[1536])::vector where tmdb_id = 12;
+  select jsonb_object_agg(m.tmdb_id, round(r.similarity::numeric, 4))
+  into got
+  from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1') r
+  join public.movies m on m.id = r.id
+  where m.tmdb_id in (10, 11, 12);
+  if got <> '{"10": 0, "11": 1, "12": 0}'::jsonb then
+    raise exception 'clamped similarities: %', got;
+  end if;
+  update public.movies m set embedding = s.embedding from saved_embeddings s where m.id = s.id;
+
+  -- The limit keeps the best scores: 10 and 11 at 0.6.
+  if (select array_agg(m.tmdb_id order by m.tmdb_id)
+      from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1', 2) r
+      join public.movies m on m.id = r.id) is distinct from array[10, 11] then
+    raise exception 'match_count 2 did not keep the two best scores';
   end if;
   if exists (select 1 from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000b2')) then
     raise exception 'a user with no history got neighbour results';
   end if;
   -- With no taste vector the similarity is 0, not null.
   delete from public.user_embeddings where user_id = '00000000-0000-0000-0000-0000000000a1';
-  if exists (select 1 from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1')
-             where similarity is distinct from 0) then
-    raise exception 'similarity without a taste vector is not 0';
+  if (select count(*) from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1')) <> 5
+     or exists (select 1 from public.match_movies_by_neighbors('00000000-0000-0000-0000-0000000000a1')
+                where similarity is distinct from 0) then
+    raise exception 'without a taste vector the results changed or similarity is not 0';
   end if;
   perform public.refresh_user_embedding('00000000-0000-0000-0000-0000000000a1');
   delete from public.interactions
@@ -642,6 +669,14 @@ begin
         if sqlerrm like 'bad load accepted%' then raise; end if;
     end;
   end loop;
+  begin
+    perform public.replace_item_neighbors('ease-top20-bad', (
+      select jsonb_agg(jsonb_build_object('movie_id', t1, 'neighbor_id', t2, 'weight', 0.1))
+      from generate_series(1, 50001)));
+    raise exception 'a 50,001-row load was accepted';
+  exception when others then
+    if sqlerrm not like '%above the 50,000 cap%' then raise; end if;
+  end;
   begin
     perform public.replace_item_neighbors(repeat('v', 61), good);
     raise exception 'a 61-character model_version was accepted';
@@ -693,5 +728,31 @@ begin
     raise exception 'anon read item_neighbors';
   exception when insufficient_privilege then null;
   end;
+end $$;
+reset role;
+
+-- The history is capped at 50 titles. User c liked titles 2001 to 2051, 2001
+-- most recently, so 2051 is the 51st and its neighbour 2100 is not scored,
+-- while 2050's neighbour 2101 is.
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000c3', 'c@example.com');
+insert into public.movies (tmdb_id, media_type, title, genres)
+select g, 'movie', 'Title ' || g, array['Drama'] from generate_series(2001, 2051) g
+union all select g, 'movie', 'Title ' || g, array['Drama'] from generate_series(2100, 2101) g;
+set role service_role;
+do $$
+declare
+  c uuid := '00000000-0000-0000-0000-0000000000c3';
+  got text;
+begin
+  insert into public.interactions (user_id, movie_id, type, created_at)
+  select c, m.id, 'like', now() - ((m.tmdb_id - 2000) || ' minutes')::interval
+  from public.movies m where m.tmdb_id between 2001 and 2051;
+  perform public.replace_item_neighbors('ease-top20-cap', (
+    select jsonb_agg(jsonb_build_object('movie_id', a.id, 'neighbor_id', b.id, 'weight', l.weight))
+    from (values (2051, 2100, 0.5), (2050, 2101, 0.4)) as l(movie, neighbor, weight)
+    join public.movies a on a.tmdb_id = l.movie
+    join public.movies b on b.tmdb_id = l.neighbor));
+  select string_agg(title, ', ') into got from public.match_movies_by_neighbors(c);
+  if got is distinct from 'Title 2101' then raise exception 'history cap: got %', got; end if;
 end $$;
 reset role;

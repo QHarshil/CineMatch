@@ -138,12 +138,12 @@ def go_json_tags(path, struct: str) -> set[str]:
 
 def test_field_names_match_the_go_loader():
     backend = paths.REPO_ROOT / "backend"
+    loader = backend / "cmd" / "loadneighbors" / "main.go"
     document = neighbor_file(
         neighbor_rows(pruned_model(), uuids(N_ITEMS)), "v1", 2.0, "2023-01-01", 12
     )
-    assert set(document) == go_json_tags(
-        backend / "cmd" / "loadneighbors" / "main.go", "neighborFile"
-    )
-    assert set(document["neighbors"][0]) == go_json_tags(
-        backend / "db" / "neighbors.go", "ItemNeighbor"
-    )
+    assert set(document) == go_json_tags(loader, "neighborFile")
+    row_fields = set(document["neighbors"][0])
+    assert row_fields == go_json_tags(loader, "neighborRow")
+    # The loader sends ItemNeighbor rows, which jsonb_to_recordset reads by name.
+    assert row_fields == go_json_tags(backend / "db" / "neighbors.go", "ItemNeighbor")

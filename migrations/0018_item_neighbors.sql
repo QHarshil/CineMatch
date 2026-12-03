@@ -66,8 +66,10 @@ grant execute on function public.replace_item_neighbors(text, jsonb) to service_
 -- scores EASE top-20. Titles the user already interacted with are excluded,
 -- as in match_movies_for_user, and only positive scores are returned.
 -- similarity is the cosine to the user's taste vector, the same feature
--- Stage 1 gives the ranker, clamped to the ranker's [0, 1] range and 0 when
--- either vector is missing.
+-- Stage 1 gives the ranker, clamped to the ranker's [0, 1] range. It is 0
+-- when either vector is missing, or is all zeros and pgvector returns NaN,
+-- which least() would otherwise turn into 1. It is computed only for the
+-- rows kept.
 create or replace function public.match_movies_by_neighbors(p_user_id uuid, match_count integer default 50)
 returns table (
   id uuid,
@@ -110,22 +112,27 @@ as $$
     from history h
     join public.item_neighbors n on n.movie_id = h.movie_id
     group by n.neighbor_id
+  ), kept as (
+    select s.neighbor_id, s.score
+    from scored s
+    where s.score > 0
+      and not exists (
+        select 1 from public.interactions i
+        where i.user_id = p_user_id and i.movie_id = s.neighbor_id
+      )
+    order by s.score desc, s.neighbor_id
+    limit least(greatest(coalesce(match_count, 50), 1), 150)
   )
   select m.id, m.tmdb_id, m.media_type, m.title, m.overview, m.genres,
          m.release_year, m.poster_path, m.backdrop_path, m.vote_average,
          m.popularity, m.runtime, m.original_language,
-         greatest(0, least(1, coalesce(1 - (m.embedding <=> u.embedding), 0)))::double precision as similarity,
-         s.score as neighbor_score
-  from scored s
-  join public.movies m on m.id = s.neighbor_id
+         greatest(0, least(1, coalesce(nullif(1 - (m.embedding <=> u.embedding), 'NaN'), 0)))::double precision
+           as similarity,
+         k.score as neighbor_score
+  from kept k
+  join public.movies m on m.id = k.neighbor_id
   left join public.user_embeddings u on u.user_id = p_user_id
-  where s.score > 0
-    and not exists (
-      select 1 from public.interactions i
-      where i.user_id = p_user_id and i.movie_id = s.neighbor_id
-    )
-  order by s.score desc, m.id
-  limit least(greatest(coalesce(match_count, 50), 1), 150);
+  order by k.score desc, m.id;
 $$;
 
 revoke execute on function public.match_movies_by_neighbors(uuid, integer) from public, anon, authenticated;

@@ -19,6 +19,7 @@ from cinematch_engine.graph import (
 from cinematch_engine.harness import (
     RUN_FINISHED_RESULT,
     Bridge,
+    ReplyRecorder,
     RunMessage,
     TurnTools,
     go_error_result,
@@ -84,10 +85,12 @@ def call(call_id: str, name: str, arguments: str = "{}") -> dict:
     }
 
 
-def tools_turn(*calls: dict, input_tokens: int = 100, output_tokens: int = 10):
+def tools_turn(
+    *calls: dict, text: str = "", input_tokens: int = 100, output_tokens: int = 10
+):
     return Completion(
-        message={"role": "assistant", "content": "", "tool_calls": list(calls)},
-        text="",
+        message={"role": "assistant", "content": text, "tool_calls": list(calls)},
+        text=text,
         tool_calls=list(calls),
         finish_reason="tool_calls",
         usage=Usage(input_tokens, output_tokens),
@@ -106,6 +109,19 @@ def text_turn(text: str, input_tokens: int = 100, output_tokens: int = 10):
 
 def tool_call_line(call_id: str, name: str, arguments: dict) -> dict:
     return {"type": "tool_call", "id": call_id, "name": name, "arguments": arguments}
+
+
+def terminal_line(call_id: str, arguments: dict, text: str = "") -> dict:
+    return tool_call_line(call_id, "recommend", arguments) | {"text": text}
+
+
+def turn_tools(runner: "FakeRunner", **fields) -> TurnTools:
+    return TurnTools(
+        RunMessage.model_validate(run_message(**fields)),
+        ReplyRecorder(ScriptedModel()),
+        runner.read_line,
+        runner.write_line,
+    )
 
 
 def done_line(kind: str, calls: int, text: str = "", **extra) -> dict:
@@ -337,9 +353,72 @@ async def test_grounded_terminal_is_forwarded_and_ends_the_turn():
     # The call after the terminal one never reaches the runner.
     assert received == [
         tool_call_line("call_1", "search_catalog", {"query": "family"}),
-        tool_call_line("call_2", "recommend", {"item_id": "m042", "reason": "light"}),
+        terminal_line("call_2", {"item_id": "m042", "reason": "light"}),
         done_line("terminal", 2),
     ]
+
+
+async def test_terminal_call_carries_the_text_of_the_reply_that_made_it():
+    model = ScriptedModel(
+        tools_turn(call("a", "search_catalog"), text="Let me look."),
+        tools_turn(
+            call("b", "recommend", '{"item_id":"m042"}'),
+            text="Paddington 2 is **sponsored**, and a gentle pick.",
+        ),
+    )
+    runner = FakeRunner(run_message(), results={"search_catalog": [hits("m042")]})
+
+    received = await serve(model, runner)
+
+    # Only the terminal call carries text, and it is the model's as written.
+    assert received == [
+        tool_call_line("call_1", "search_catalog", {}),
+        terminal_line(
+            "call_2",
+            {"item_id": "m042"},
+            "Paddington 2 is **sponsored**, and a gentle pick.",
+        ),
+        done_line("terminal", 2),
+    ]
+
+
+async def test_terminal_text_comes_from_the_latest_reply_even_when_empty():
+    model = ScriptedModel(
+        tools_turn(call("a", "search_catalog"), text="Let me look."),
+        tools_turn(call("b", "recommend", '{"item_id":"m042"}')),
+    )
+    runner = FakeRunner(run_message(), results={"search_catalog": [hits("m042")]})
+
+    received = await serve(model, runner)
+
+    assert received[-2] == terminal_line("call_2", {"item_id": "m042"}, "")
+
+
+@pytest.mark.parametrize(
+    "arguments", ["not json", "[1]", '"m042"', "null", '{"item_id": NaN}']
+)
+async def test_terminal_arguments_that_are_not_an_object_get_an_error(arguments):
+    model = ScriptedModel(
+        tools_turn(call("a", "recommend", arguments)),
+        tools_turn(call("b", "recommend", "{}")),
+    )
+    runner = FakeRunner(run_message())
+
+    received = await serve(model, runner)
+
+    assert model.sent(1)[-1] == tool_message(
+        "a", '{"error":"recommend arguments were not valid JSON"}'
+    )
+    # The model tried again with an abstention, which is forwarded.
+    assert received == [terminal_line("call_1", {}), done_line("terminal", 2)]
+
+
+async def test_the_arguments_error_names_the_run_s_terminal_tool():
+    tools = turn_tools(FakeRunner(), terminal_tool="get_metadata")
+
+    refused = await tools.call("get_metadata", "oops")
+
+    assert refused.text == '{"error":"get_metadata arguments were not valid JSON"}'
 
 
 async def test_ungrounded_terminal_gets_the_error_and_the_model_may_retry():
@@ -398,9 +477,7 @@ async def test_items_from_an_earlier_turn_do_not_ground_the_terminal():
 )
 async def test_ungrounded_id_is_read_and_quoted_as_go_does(arguments, shown):
     runner = FakeRunner()
-    tools = TurnTools(
-        RunMessage.model_validate(run_message()), runner.read_line, runner.write_line
-    )
+    tools = turn_tools(runner)
 
     refused = await tools.call("recommend", arguments)
 
@@ -418,7 +495,7 @@ async def test_a_numeric_item_id_matches_the_id_as_written():
 
     received = await serve(model, runner)
 
-    assert received[-2] == tool_call_line("call_2", "recommend", {"item_id": 42})
+    assert received[-2] == terminal_line("call_2", {"item_id": 42})
     assert received[-1] == done_line("terminal", 2)
 
 
@@ -433,7 +510,8 @@ def test_go_error_result_matches_encode_for_model():
     "arguments",
     [
         "{}",
-        "not json",
+        "",
+        " \n",
         '{"item_id":null}',
         '{"item_id":""}',
         '{"item_id":"  "}',
@@ -450,16 +528,14 @@ async def test_abstention_is_forwarded_without_a_search(arguments):
     received = await serve(model, runner)
 
     assert received == [
-        tool_call_line("call_1", "recommend", tool_arguments(arguments)),
+        terminal_line("call_1", tool_arguments(arguments)),
         done_line("terminal", 1),
     ]
 
 
 async def test_calls_after_the_terminal_get_the_run_finished_error():
     runner = FakeRunner(results={"recommend": [hits()]})
-    tools = TurnTools(
-        RunMessage.model_validate(run_message()), runner.read_line, runner.write_line
-    )
+    tools = turn_tools(runner)
 
     accepted = await tools.call("recommend", "{}")
     after = [
@@ -514,6 +590,30 @@ async def test_text_answer_replies_text():
     received = await serve(model, FakeRunner(run_message()))
 
     assert received == [done_line("text", 1, "Films or series?")]
+
+
+async def test_text_reply_goes_out_as_written_not_as_the_graph_cleaned_it():
+    # Over clean_text's 600-rune cut, with markdown it would strip.
+    reply = "**Two quick questions.**\n" + "Tell me more. " * 50 + "Films or series?"
+    model = ScriptedModel(
+        tools_turn(call("a", "search_catalog")),
+        text_turn("Paddington 2?"),
+        text_turn(reply),
+    )
+    runner = FakeRunner(run_message(), results={"search_catalog": [hits("m042")]})
+
+    received = await serve(model, runner)
+
+    assert len(reply) > 600
+    assert received[-1] == done_line("text", 3, reply)
+
+
+async def test_a_reply_that_cleans_to_empty_gives_up_whatever_it_said():
+    model = ScriptedModel(text_turn("****"))
+
+    received = await serve(model, FakeRunner(run_message()))
+
+    assert received == [done_line("gave_up", 1)]
 
 
 @pytest.mark.parametrize(
@@ -633,6 +733,11 @@ async def test_unexpected_failure_replies_error():
         (
             encode(run_message(tools=[{"type": "function"}])),
             "bad run message: tools value_error",
+        ),
+        (encode(run_message(run_id="")), "bad run message: run_id string_too_short"),
+        (
+            encode({k: v for k, v in run_message().items() if k != "run_id"}),
+            "bad run message: run_id missing",
         ),
         (encode(run_message(tools=[])), "bad run message: tools too_short"),
         (encode(run_message(turns=[])), "bad run message: turns too_short"),

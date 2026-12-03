@@ -59,7 +59,7 @@ from cinematch_engine.model import OpenAIChatModel
 # Under python -m this module is __main__, which would name the logger that.
 logger = logging.getLogger("cinematch_engine.harness")
 
-LIMITS: Final = Limits(
+PRODUCTION_LIMITS: Final = Limits(
     max_model_calls=5,
     max_tool_calls_per_turn=4,
     max_tool_calls_per_run=8,
@@ -67,14 +67,16 @@ LIMITS: Final = Limits(
     max_ungrounded_reply=280,
 )
 """maxModelCalls, maxToolCallsPerTurn, maxToolCallsPerRun, MaxRunTokens and
-maxUngroundedReply in backend/assistant/agent.go."""
+maxUngroundedReply in backend/assistant/agent.go. A run's limits may replace
+the model call, run tool call and token caps."""
+
+LIMIT_BOUNDS: Final = {"model_calls": 50, "tool_calls": 200, "tokens": 1_000_000}
+"""The largest value each run limit may take, as maxLimitModelCalls,
+maxLimitToolCalls and maxLimitTokens in backend/cmd/taurec-bridge/bridge.go
+bound them, in the order Go checks them."""
 
 HISTORY_TURNS: Final = 8
 """historyTurns in backend/assistant/agent.go."""
-
-# As in run_engine: a model call takes at most three steps, and the step that
-# hits a cap is one more.
-RECURSION_LIMIT: Final = 3 * LIMITS.max_model_calls + 3
 
 RUN_FINISHED_RESULT: Final = '{"error":"this run has finished"}'
 """refusedResult(runFinishedMessage) in backend/assistant/run.go."""
@@ -120,6 +122,42 @@ class InputClosed(Exception):
     """stdin closed in the middle of a turn, so no one is left to answer."""
 
 
+class RunLimits(BaseModel):
+    """The run message's limits, caps for this turn in place of CineMatch's.
+    A field that is 0, null or absent keeps the production value. Strict ints,
+    because Go's decoder rejects a float, string or boolean for an int."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    model_calls: int = 0
+    tool_calls: int = 0
+    tokens: int = 0
+
+    @field_validator("model_calls", "tool_calls", "tokens", mode="before")
+    @classmethod
+    def _null_is_zero(cls, value: object) -> object:
+        return 0 if value is None else value
+
+    def problem(self) -> str | None:
+        """Return Go's error for the first limit out of its bounds, or None."""
+        for name, bound in LIMIT_BOUNDS.items():
+            if not 0 <= getattr(self, name) <= bound:
+                return f"limits.{name} must be 0 to {bound}"
+        return None
+
+    def caps(self) -> Limits:
+        """Return the turn's caps: each limit that is set, else production's.
+        The per-reply tool cap and the ungrounded reply length stay."""
+        base = PRODUCTION_LIMITS
+        return Limits(
+            max_model_calls=self.model_calls or base.max_model_calls,
+            max_tool_calls_per_turn=base.max_tool_calls_per_turn,
+            max_tool_calls_per_run=self.tool_calls or base.max_tool_calls_per_run,
+            max_run_tokens=self.tokens or base.max_run_tokens,
+            max_ungrounded_reply=base.max_ungrounded_reply,
+        )
+
+
 class RunMessage(BaseModel):
     """A run message. search_tools and facets feed the clarify policy, which
     this arm does not run, so they are not read."""
@@ -135,6 +173,13 @@ class RunMessage(BaseModel):
     terminal_tool: str = Field(min_length=1)
     turns: list[Message] = Field(min_length=1)
     nudges: Nudges
+    limits: RunLimits = RunLimits()
+
+    @field_validator("limits", mode="before")
+    @classmethod
+    def _null_limits(cls, value: object) -> object:
+        # Go's decoder leaves a null limits object at its zero value.
+        return {} if value is None else value
 
     @field_validator("tools")
     @classmethod
@@ -267,6 +312,13 @@ def _reject_constant(name: str) -> None:
     raise ValueError(f"invalid JSON value {name}")
 
 
+def recursion_limit(max_model_calls: int) -> int:
+    """Return the graph steps a turn may take. As in run_engine, a model call
+    takes at most three steps, and the step that hits a cap is one more; the
+    graph's own caps end the turn first."""
+    return 3 * max_model_calls + 3
+
+
 def conversation(run: RunMessage) -> list[dict]:
     """Return the model input: the run's system prompt, then its last
     HISTORY_TURNS turns with roles mapped as Agent.conversation maps them."""
@@ -306,8 +358,9 @@ class TurnTools:
     """The ToolExecutor for one turn. It answers the calls the protocol says
     a bridge answers itself and forwards the rest to the runner. The graph
     passes it unknown names too, because Go's execute counts them against the
-    run cap before it checks the name. replies supplies the text a terminal
-    call carries."""
+    run cap before it checks the name. The run cap is the run's tool_calls
+    limit, or production's. replies supplies the text a terminal call
+    carries."""
 
     def __init__(
         self,
@@ -319,6 +372,7 @@ class TurnTools:
         self._definitions = run.tools
         self._known = {definition["function"]["name"] for definition in run.tools}
         self._terminal = run.terminal_tool
+        self._max_run_calls = run.limits.caps().max_tool_calls_per_run
         self._replies = replies
         self._next_line = next_line
         self._write_line = write_line
@@ -340,7 +394,7 @@ class TurnTools:
             return ToolResult(RUN_FINISHED_RESULT, True)
         if name == self._terminal:
             return await self._terminal_call(arguments)
-        if self._run_calls >= LIMITS.max_tool_calls_per_run:
+        if self._run_calls >= self._max_run_calls:
             return ToolResult(TOOL_CAP_RESULT, True)
         self._run_calls += 1
         if name not in self._known:
@@ -444,14 +498,19 @@ class Bridge:
         try:
             run = parse_line(line, RunMessage)
             run_id = run.run_id
+            if problem := run.limits.problem():
+                raise ProtocolError(problem)
+            caps = run.limits.caps()
             graph = build_graph(
                 replies,
                 TurnTools(run, replies, self._next_line, self._write_line),
                 terminal_tool=run.terminal_tool,
                 answer_unknown_tools=False,
             )
-            state = start_state(conversation(run), run.nudges, LIMITS, self._settings)
-            final = await graph.ainvoke(state, {"recursion_limit": RECURSION_LIMIT})
+            state = start_state(conversation(run), run.nudges, caps, self._settings)
+            final = await graph.ainvoke(
+                state, {"recursion_limit": recursion_limit(caps.max_model_calls)}
+            )
         except InputClosed:
             raise
         except ProtocolError as err:

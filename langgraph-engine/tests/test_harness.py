@@ -665,6 +665,129 @@ async def test_run_token_cap_is_24000(output_tokens, kind, calls):
     }
 
 
+def searches(turns: int) -> list[Completion]:
+    """Model replies that each search once and never ground, so only a cap
+    ends the turn."""
+    return [tools_turn(call(f"s{i}", "search_catalog")) for i in range(turns)]
+
+
+@pytest.mark.parametrize(
+    "fields, calls",
+    [
+        ({}, 5),
+        ({"limits": None}, 5),
+        ({"limits": {}}, 5),
+        ({"limits": {"model_calls": 0}}, 5),
+        ({"limits": {"model_calls": None}}, 5),
+        ({"limits": {"model_calls": 7}}, 7),
+        # Past the old fixed recursion limit of 18 steps, and at the bound.
+        ({"limits": {"model_calls": 50, "tool_calls": 200}}, 50),
+    ],
+    ids=["absent", "null", "empty", "zero", "null_field", "raised", "at_bound"],
+)
+async def test_model_calls_limit_replaces_the_model_call_cap(fields, calls):
+    model = ScriptedModel(*searches(calls), text_turn("unused"))
+
+    received = await serve(model, FakeRunner(run_message(**fields)))
+
+    assert received[-1] == done_line("gave_up", calls)
+    assert len(model.calls) == calls
+
+
+@pytest.mark.parametrize(
+    "limits, forwarded",
+    [({}, 8), ({"tool_calls": 0}, 8), ({"tool_calls": 10}, 10)],
+)
+async def test_tool_calls_limit_replaces_the_run_tool_cap(limits, forwarded):
+    model = ScriptedModel(
+        *(
+            tools_turn(*(call(f"t{turn}c{i}", "search_catalog") for i in range(4)))
+            for turn in range(3)
+        ),
+        text_turn("Films or series?"),
+    )
+    runner = FakeRunner(run_message(limits=limits))
+
+    received = await serve(model, runner)
+
+    assert len(runner.tool_calls()) == forwarded
+    assert model.sent(3)[-1] == tool_message("t2c3", TOOL_CAP_RESULT)
+    assert received[-1] == done_line("text", 4, "Films or series?")
+
+
+async def test_raised_limits_keep_four_tool_calls_per_reply():
+    model = ScriptedModel(
+        tools_turn(*(call(f"c{i}", "search_catalog") for i in range(5))),
+        text_turn("Films or series?"),
+    )
+    runner = FakeRunner(run_message(limits={"tool_calls": 24, "model_calls": 12}))
+
+    await serve(model, runner)
+
+    assert len(runner.tool_calls()) == 4
+    assert model.sent(1)[-1] == tool_message("c4", TOOL_CAP_RESULT)
+
+
+@pytest.mark.parametrize(
+    "limits, kind, calls",
+    [
+        ({}, "gave_up", 1),
+        ({"tokens": 0}, "gave_up", 1),
+        # 24000 used plus the last call's 24000 input.
+        ({"tokens": 48_000}, "text", 2),
+        ({"tokens": 47_999}, "gave_up", 1),
+    ],
+)
+async def test_tokens_limit_replaces_the_run_token_cap(limits, kind, calls):
+    model = ScriptedModel(
+        tools_turn(call("a", "search_catalog"), input_tokens=24_000, output_tokens=0),
+        text_turn("Films or series?", input_tokens=0, output_tokens=0),
+    )
+
+    received = await serve(model, FakeRunner(run_message(limits=limits)))
+
+    assert received[-1]["kind"] == kind
+    assert received[-1]["model_calls"] == calls
+
+
+@pytest.mark.parametrize(
+    "limits, error",
+    [
+        ({"model_calls": 51}, "limits.model_calls must be 0 to 50"),
+        ({"model_calls": -1}, "limits.model_calls must be 0 to 50"),
+        ({"tool_calls": 201}, "limits.tool_calls must be 0 to 200"),
+        ({"tool_calls": -1}, "limits.tool_calls must be 0 to 200"),
+        ({"tokens": 1_000_001}, "limits.tokens must be 0 to 1000000"),
+        ({"tokens": -24_000}, "limits.tokens must be 0 to 1000000"),
+        # Go checks model_calls, then tool_calls, then tokens.
+        ({"tokens": -1, "tool_calls": -1}, "limits.tool_calls must be 0 to 200"),
+        ({"tokens": -1, "model_calls": 99}, "limits.model_calls must be 0 to 50"),
+        ({"model_calls": "12"}, "bad run message: limits.model_calls int_type"),
+        ({"tool_calls": 12.0}, "bad run message: limits.tool_calls int_type"),
+        ({"tokens": True}, "bad run message: limits.tokens int_type"),
+        ([12], "bad run message: limits model_type"),
+    ],
+)
+async def test_limits_out_of_bounds_reply_error_without_a_model_call(limits, error):
+    model = ScriptedModel(text_turn("Films or series?"))
+
+    received = await serve(model, FakeRunner(run_message(limits=limits), run_message()))
+
+    assert received[0] == done_line("error", 0, error=error)
+    # The bridge carries on with the next run under production caps.
+    assert received[1] == done_line("text", 1, "Films or series?")
+    assert len(model.calls) == 1
+
+
+async def test_limits_at_their_bounds_start_the_turn():
+    model = ScriptedModel(text_turn("Films or series?"))
+    limits = {"model_calls": 50, "tool_calls": 200, "tokens": 1_000_000}
+
+    received = await serve(model, FakeRunner(run_message(limits=limits)))
+
+    assert received == [done_line("text", 1, "Films or series?")]
+
+
 @pytest.mark.parametrize(
     "result, error",
     [

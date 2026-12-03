@@ -1,6 +1,64 @@
 """Text rules ported from the Go loop, so both engines nudge on the same
 replies. Each function matches its Go original rune for rune."""
 
+import re
+
+# unicode.IsSpace, the White_Space property. Listed out because str.isspace
+# also counts U+001C to U+001F and follows Python's Unicode version.
+_GO_SPACES = "\t\n\v\f\r \x85\xa0        " "        　"
+_GO_SPACE_RUN = re.compile("[" + re.escape(_GO_SPACES) + "]+")
+
+# markdownBold in backend/assistant/grounding.go. strings.Replacer and re.sub
+# both replace left to right without overlapping matches.
+_MARKDOWN_BOLD = re.compile(r"\*\*|__")
+
+# markdownItalic. RE2's \S is ASCII, everything but [\t\n\f\r ], so it matches
+# \v and Unicode spaces where Python's \S would not.
+_RE2_NON_SPACE = r"[^\t\n\f\r ]"
+_MARKDOWN_ITALIC = re.compile(rf"\*({_RE2_NON_SPACE}(?:[^*]*{_RE2_NON_SPACE})?)\*")
+
+
+def _is_word_byte(ch: str) -> bool:
+    # Go tests the byte beside the marker. Every byte of a non-ASCII rune is
+    # 0x80 or above, so testing the whole rune gives the same answer.
+    return ch == "_" or "0" <= ch <= "9" or "a" <= ch <= "z" or "A" <= ch <= "Z"
+
+
+def _strip_italics(text: str) -> str:
+    """Remove *word* markers that sit on word boundaries, so a title like
+    M*A*S*H survives. Ports stripItalics in backend/assistant/grounding.go."""
+    parts: list[str] = []
+    last = 0
+    for match in _MARKDOWN_ITALIC.finditer(text):
+        start, end = match.span()
+        if (start > 0 and _is_word_byte(text[start - 1])) or (
+            end < len(text) and _is_word_byte(text[end])
+        ):
+            continue
+        parts.append(text[last:start])
+        parts.append(match.group(1))
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
+
+
+def clean_text(text: str, limit: int) -> str:
+    """Drop bold and italic markers and control characters, collapse
+    whitespace, and cut the text to limit code points, the last one an
+    ellipsis. limit must be at least 1. Ports cleanText in
+    backend/assistant/grounding.go."""
+    text = _strip_italics(_MARKDOWN_BOLD.sub("", text))
+    kept: list[str] = []
+    for ch in text:
+        if ch == "\n" or ch == "\t":
+            kept.append(" ")
+        elif ch >= "\x20" and ch != "\x7f":
+            kept.append(ch)
+    text = " ".join(field for field in _GO_SPACE_RUN.split("".join(kept)) if field)
+    if len(text) > limit:
+        text = text[: limit - 1].strip(_GO_SPACES) + "…"
+    return text
+
 
 def _lower_rune(ch: str) -> str:
     lowered = ch.lower()

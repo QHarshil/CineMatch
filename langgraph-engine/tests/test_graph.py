@@ -313,6 +313,41 @@ async def test_short_question_decline_or_empty_text_needs_no_nudge(text):
     assert events == []
 
 
+async def test_text_is_cleaned_before_the_nudge_check():
+    # Over the ungrounded cap as the model wrote it, under it once cleaned.
+    question = "Do you want **a film**" + "\n" * 300 + "or a *series*?"
+    model = ScriptedModel(text_turn(question))
+
+    reply, events = await run_traced(make_request(), model, ScriptedTools())
+
+    assert reply.kind == TEXT
+    assert reply.text == "Do you want a film or a series?"
+    assert events == []
+
+
+async def test_text_of_only_markers_cleans_to_empty_and_needs_no_nudge():
+    model = ScriptedModel(text_turn("****"))
+
+    reply, events = await run_traced(make_request(), model, ScriptedTools())
+
+    assert reply.kind == TEXT
+    assert reply.text == ""
+    assert events == []
+
+
+async def test_text_reply_is_cut_to_600_runes():
+    model = ScriptedModel(
+        tools_turn(tool_call("c1", "search_catalog")),
+        text_turn("Oldboy."),
+        text_turn("🎬" * 700),
+    )
+
+    reply, _ = await run_traced(make_request(), model, ScriptedTools())
+
+    assert reply.kind == TEXT
+    assert reply.text == "🎬" * 599 + "…"
+
+
 async def test_per_turn_cap_refuses_calls_but_spares_present_picks():
     turn = tools_turn(
         tool_call("c1", "search_catalog", '{"query":"a"}'),
@@ -725,12 +760,16 @@ def test_interrupting_needs_a_checkpointer():
         build_graph(ScriptedModel(), ScriptedTools(), interrupt_before_tools=True)
 
 
-def test_package_turns_langsmith_tracing_off_before_langgraph_loads():
+@pytest.mark.parametrize(
+    "preset",
+    [{}, {"LANGSMITH_TRACING": "true", "LANGCHAIN_TRACING_V2": "true"}],
+)
+def test_package_turns_langsmith_tracing_off_before_langgraph_loads(preset):
     env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("LANGSMITH_", "LANGCHAIN_"))
-    }
+    } | preset
     script = (
         "import json, os, sys\n"
         "import cinematch_engine\n"

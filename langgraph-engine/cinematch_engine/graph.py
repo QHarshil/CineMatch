@@ -36,7 +36,7 @@ from cinematch_engine.contracts import (
     ToolsUnauthorized,
     Usage,
 )
-from cinematch_engine.rules import is_question_or_decline
+from cinematch_engine.rules import clean_text, is_question_or_decline
 
 MODEL_NODE = "model"
 TOOLS_NODE = "tools"
@@ -51,6 +51,9 @@ TOOL_CAP_RESULT = (
     '{"error":"tool call limit reached; present picks from the results you have"}'
 )
 TOOLS_UNAUTHORIZED = "tools_unauthorized"
+# agent.go cleans a text answer with cleanText(content, 600) before it picks a
+# nudge or replies.
+MAX_TEXT_RUNES = 600
 
 
 class EngineState(TypedDict):
@@ -271,7 +274,7 @@ def _answer_text(
 ) -> dict[str, Any]:
     """Decide what a text answer does: send one nudge and loop, or end the
     run with the text."""
-    text = completion.text
+    text = clean_text(completion.text, MAX_TEXT_RUNES)
     nudges = state["nudges"]
     # Text after tools usually lists titles, which would skip the grounding
     # check, so ask once for present_picks.

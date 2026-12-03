@@ -144,3 +144,22 @@ cd ../backend && ASSISTANT_ENGINE=langgraph go run .
 ```
 
 For traces, start the collector from the repo root with `docker compose -f deploy/otel/compose.yaml up -d` and set `TRACE_EXPORTER=otlp` for both processes. Go also needs `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`, because its exporter defaults to HTTPS. The engine's `invoke_agent cinematch-langgraph` span then joins Go's trace in Jaeger, at http://localhost:16686.
+
+## Harness bridge
+
+`python -m cinematch_engine.harness` is the `langgraph` arm of the τ-Rec runs in `eval/taurec/`. It runs this graph over stdin and stdout as "Bridge protocol" in [`eval/taurec/README.md`](../eval/taurec/README.md) specifies, and needs neither the Go API nor its tool server. Calls the loop allows go to the runner; the bridge answers the rest itself with the same messages as `backend/cmd/taurec-bridge`. The caps, history length and nudge timing are the Go loop's, with the run's prompt, tools, terminal tool and nudge texts. There is no clarify policy, so `policy` is always null.
+
+```sh
+.venv/bin/python -m cinematch_engine.harness --model qwen3:8b
+```
+
+| Flag | Default |
+|---|---|
+| `--base-url` | `http://localhost:11434/v1`. Must be loopback with an explicit port. |
+| `--model` | `qwen3:8b` |
+| `--reasoning-effort` | `none`, which turns thinking off. An empty value leaves the field out. |
+| `--temperature` | `0` |
+| `--max-tokens` | `800` |
+| `--timeout` | `180` seconds per model call, as `taurec-bridge` waits. |
+
+No API key is read. stdout carries protocol lines only, and logs go to stderr without message text. The bridge exits when stdin closes.

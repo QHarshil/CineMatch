@@ -5,28 +5,37 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/harshilc/cinematch-backend/db"
 	"github.com/harshilc/cinematch-backend/llm"
+	"github.com/harshilc/cinematch-backend/telemetry"
+	"github.com/harshilc/cinematch-backend/telemetry/telemetrytest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // fakeEngine stands in for the LangGraph engine: it calls the given tools
 // back over MCP with the run's token, then sends reply.
 type fakeEngine struct {
-	calls    []mcp.CallToolParams
-	reply    string
-	status   int
-	delay    time.Duration
-	received engineRequest
+	calls []mcp.CallToolParams
+	// checkRound posts the round check after the calls, as the engine does
+	// after each model turn that called tools.
+	checkRound bool
+	reply      string
+	status     int
+	delay      time.Duration
+	received   engineRequest
+	header     http.Header
+	round      roundReply
 }
 
 func (f *fakeEngine) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.header = r.Header.Clone()
 		if err := json.NewDecoder(r.Body).Decode(&f.received); err != nil {
 			t.Errorf("engine request: %v", err)
 		}
@@ -41,6 +50,19 @@ func (f *fakeEngine) serve(t *testing.T) *httptest.Server {
 					t.Errorf("engine tool call %s: %v", call.Name, err)
 				}
 			}
+		}
+		if f.checkRound {
+			req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(f.received.Tools.URL, "/")+"/round", strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+f.received.Tools.Token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Errorf("engine round check: %v", err)
+				return
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&f.round); err != nil {
+				t.Errorf("engine round reply: %v", err)
+			}
+			resp.Body.Close()
 		}
 		if f.delay > 0 {
 			select {
@@ -132,6 +154,16 @@ func TestRemoteRunnerComposesEveryEnding(t *testing.T) {
 			wantStatus: StatusFallback, wantText: noticeOffline, wantTokens: MaxRunTokens,
 		},
 		{
+			name:       "accepted picks stand when the engine then fails",
+			engine:     fakeEngine{calls: []mcp.CallToolParams{engineSearch, enginePresent}, status: http.StatusInternalServerError, reply: `oops`},
+			wantStatus: StatusPicks, wantText: "One to start with.", wantTokens: MaxRunTokens, wantSteps: 1,
+		},
+		{
+			name:       "ended with no ending recorded",
+			engine:     fakeEngine{calls: []mcp.CallToolParams{engineSearch}, reply: `{"kind":"ended","usage":{"input_tokens":400}}`},
+			wantStatus: StatusFallback, wantText: noticeSteps, wantTokens: 400, wantSteps: 1,
+		},
+		{
 			name:       "negative usage is not credited back",
 			engine:     fakeEngine{reply: `{"kind":"text","text":"Films or series?","usage":{"input_tokens":-5000,"output_tokens":-1}}`},
 			wantStatus: StatusAnswered, wantText: "Films or series?",
@@ -169,10 +201,88 @@ func TestRemoteRunnerComposesEveryEnding(t *testing.T) {
 			if out.Model != "langgraph/test-model" || out.Engine != EngineLangGraph {
 				t.Errorf("model %q engine %q", out.Model, out.Engine)
 			}
-			if types := eventTypes(*events); len(types) == 0 || types[0] != EventStart {
+			types := eventTypes(*events)
+			if len(types) == 0 || types[0] != EventStart {
 				t.Errorf("events = %v, want start first", types)
 			}
+			answers := 0
+			for _, typ := range types {
+				if typ == EventPicks {
+					answers++
+				}
+			}
+			if answers > 1 {
+				t.Errorf("events = %v, want at most one picks event", types)
+			}
 		})
+	}
+}
+
+// A clarify decision taken at the round check is the run's answer, whatever
+// the engine replies afterwards.
+func TestRemoteRunnerKeepsTheRoundCheckAnswer(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     fakeEngine
+		wantTokens int
+	}{
+		{"engine reports ended", fakeEngine{reply: `{"kind":"ended","usage":{"input_tokens":700,"output_tokens":30},"model_calls":1}`}, 730},
+		{"engine fails after the round", fakeEngine{status: http.StatusBadGateway, reply: `oops`}, MaxRunTokens},
+		{"engine claims text", fakeEngine{reply: `{"kind":"text","text":"Watch Oldboy.","usage":{"input_tokens":10}}`}, 10},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := tc.engine
+			engine.calls = []mcp.CallToolParams{{Name: toolSearchCatalog, Arguments: map[string]any{"query": "korean"}}}
+			engine.checkRound = true
+			engineSrv := engine.serve(t)
+			tools := NewToolServer()
+			toolsSrv := httptest.NewServer(tools.Handler())
+			defer toolsSrv.Close()
+			agent := askingAgent(ClarifyOn, &stubCatalog{hits: eightTitles()}, &stubTitles{})
+			runner := NewRemoteRunner(agent, tools, RemoteConfig{
+				EngineURL: engineSrv.URL, ToolsURL: toolsSrv.URL + "/", Engine: EngineLangGraph,
+				Model: "test-model", Deadline: 5 * time.Second,
+			})
+			events, emit := collect()
+
+			out := runner.Run(context.Background(), vagueRequest, emit)
+
+			if !engine.round.End || !engine.round.Grounded {
+				t.Fatalf("round reply %+v, want end and grounded", engine.round)
+			}
+			if out.Status != StatusAnswered || out.Message != "Films or series?" || !out.Policy.Executed {
+				t.Fatalf("outcome %s %q, policy %+v", out.Status, out.Message, out.Policy)
+			}
+			if got := out.Usage.InputTokens + out.Usage.OutputTokens; got != tc.wantTokens {
+				t.Errorf("tokens charged = %d, want %d", got, tc.wantTokens)
+			}
+			want := []string{EventStart, EventToolCall, EventToolResult, EventClarify, EventMessage}
+			if got := eventTypes(*events); !slices.Equal(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// The engine request carries the run's trace context, so the engine's spans
+// join the same trace.
+func TestRemoteRunnerSendsTheTraceContext(t *testing.T) {
+	telemetrytest.Install(t)
+	engine := fakeEngine{reply: `{"kind":"text","text":"Films or series?"}`}
+	engineSrv := engine.serve(t)
+	runner := NewRemoteRunner(newTestAgent(nil, &stubCatalog{}, &stubTitles{}), NewToolServer(), RemoteConfig{
+		EngineURL: engineSrv.URL, ToolsURL: "http://127.0.0.1:1/", Engine: EngineLangGraph,
+		Model: "test-model", Deadline: time.Second,
+	})
+	ctx, span := telemetry.Tracer().Start(context.Background(), "invoke_agent test")
+	defer span.End()
+
+	runner.Run(ctx, request, func(Event) {})
+
+	traceID := span.SpanContext().TraceID().String()
+	if got := engine.header.Get("traceparent"); !strings.Contains(got, traceID) {
+		t.Fatalf("traceparent %q, want trace %s", got, traceID)
 	}
 }
 

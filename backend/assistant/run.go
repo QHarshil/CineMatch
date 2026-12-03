@@ -139,6 +139,33 @@ func (s *runState) setTiming(t Timing) {
 	s.mu.Unlock()
 }
 
+// runFinishedMessage answers a tool call that arrives after the run ended.
+const runFinishedMessage = "this run has finished"
+
+// finishedLocked reports whether the run has ended: an ending set its status,
+// or the run closed. A remote engine's tool calls can arrive after either, and
+// must not add a second answer. The caller holds mu.
+func (s *runState) finishedLocked() bool {
+	return s.out.Status != "" || s.isClosed()
+}
+
+// finished is finishedLocked for callers that do not hold mu.
+func (s *runState) finished() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finishedLocked()
+}
+
+// settled reports whether the run already has its answer from a tool call:
+// accepted picks, or a clarify decision that asked or showed a slate. A remote
+// engine reaches both through the tool server before it replies, and that
+// answer stands whatever the engine reports.
+func (s *runState) settled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out.Status == StatusPicks || (s.out.Policy != nil && s.out.Policy.Executed)
+}
+
 // searched reports whether a catalog tool has run.
 func (s *runState) searched() bool {
 	s.mu.Lock()
@@ -172,8 +199,8 @@ const (
 func (s *runState) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isClosed() {
-		return refusedResult("this run has finished")
+	if s.finishedLocked() {
+		return refusedResult(runFinishedMessage)
 	}
 	switch tc.Function.Name {
 	case toolUpdatePreference:
@@ -264,8 +291,8 @@ func (s *runState) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 func (s *runState) presentPicks(ctx context.Context, tc llm.ToolCall, traced bool) (done bool, problem string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.isClosed() {
-		return false, encodeForModel(map[string]string{"error": "this run has finished"})
+	if s.finishedLocked() {
+		return false, encodeForModel(map[string]string{"error": runFinishedMessage})
 	}
 	span := trace.SpanFromContext(context.Background())
 	if traced {

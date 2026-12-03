@@ -249,8 +249,8 @@ func (a *Agent) Run(ctx context.Context, req Request, emit Emitter) Outcome {
 		// The clarify policy runs once, after the first round that searched.
 		if !clarifyChecked && run.searched() {
 			clarifyChecked = true
-			if d := run.decideClarify(ctx); d != nil && d.Executed {
-				return run.finishClarify(d)
+			if run.clarify(ctx) {
+				return run.outcome()
 			}
 		}
 	}

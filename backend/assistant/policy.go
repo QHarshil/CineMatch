@@ -351,11 +351,27 @@ func (s *runState) noteConstrained(f db.SearchFilters) {
 	s.constrained[facetRuntime] = s.constrained[facetRuntime] || f.MaxRuntime > 0
 }
 
-// decideClarify runs the policy once. It returns nil when the policy is off,
-// already ran, or there are too few candidates to narrow.
-func (s *runState) decideClarify(ctx context.Context) *PolicyDecision {
+// clarify runs the policy once and, when it acts, ends the run with the
+// question or slate. Both happen under one lock, so no other ending can come
+// between the decision and its answer; a run that already ended is left
+// alone. It reports whether the run ended here.
+func (s *runState) clarify(ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.finishedLocked() {
+		return false
+	}
+	d := s.decideClarifyLocked(ctx)
+	if d == nil || !d.Executed {
+		return false
+	}
+	s.finishClarifyLocked(d)
+	return true
+}
+
+// decideClarifyLocked runs the policy. It returns nil when the policy is off,
+// already ran, or there are too few candidates to narrow. The caller holds mu.
+func (s *runState) decideClarifyLocked(ctx context.Context) *PolicyDecision {
 	mode := s.agent.clarify
 	if mode == ClarifyOff || mode == "" || s.out.Policy != nil {
 		return nil
@@ -401,10 +417,9 @@ func (s *runState) decideClarify(ctx context.Context) *PolicyDecision {
 
 func round3(x float64) float64 { return math.Round(x*1000) / 1000 }
 
-// finishClarify ends the run with the decision's question or slate.
-func (s *runState) finishClarify(d *PolicyDecision) Outcome {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// finishClarifyLocked ends the run with the decision's question or slate. The
+// caller holds mu.
+func (s *runState) finishClarifyLocked(d *PolicyDecision) {
 	if d.Action == ActionSlate {
 		picks := make([]Pick, 0, len(d.slate))
 		for _, t := range d.slate {
@@ -412,10 +427,9 @@ func (s *runState) finishClarify(d *PolicyDecision) Outcome {
 		}
 		s.emit(Event{EventPicks, PicksData{Message: slateMessage, Picks: picks, Dropped: s.out.UngroundedDropped}})
 		s.out.Status, s.out.Message, s.out.Picks = StatusPicks, slateMessage, picks
-		return s.out
+		return
 	}
 	s.emit(Event{EventClarify, ClarifyData{Facet: d.plan.Facet, Question: d.plan.Question, Options: d.plan.Options}})
 	s.emit(Event{EventMessage, MessageData{Text: d.plan.Question}})
 	s.out.Status, s.out.Message = StatusAnswered, d.plan.Question
-	return s.out
 }

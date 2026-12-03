@@ -45,7 +45,7 @@ Go sends one request per assistant run and waits for one JSON reply.
 
 - `messages` are exactly what the Go loop sends: the system prompt for today's date with the person's preference snapshot, then at most 8 recent turns. The engine sends them to the model unchanged.
 - `nudges` are the texts the Go loop uses. The engine sends each at most once per run, as a user message:
-  - `finish` when the model answers in text after a tool returned titles;
+  - `finish` when the model answers in text after a tool returned titles (the round check's `grounded`);
   - `search` when it answers in text before any tool ran and the text is not a short question or decline. A short question or decline is at most `max_ungrounded_reply` characters and either contains `?` or says it can only help with something to watch.
 - `limits` are enforced by the engine where only the engine can see them:
   - model calls per run;
@@ -68,17 +68,21 @@ Go sends one request per assistant run and waits for one JSON reply.
 | `text` | The model finished with text, after any nudges | Applies the text rule. After tools, it shows the grounded titles the text names. Before tools, a short question or decline goes out and anything else gets search results. The output guard runs on all of it. |
 | `gave_up` | A model-call, token or deadline cap ended the run | Shows grounded titles, or search results. |
 | `error` | A model call failed. `error_code` is `rate_limited` for HTTP 429, else any short code | Shows grounded titles, or search results, with a busy or offline notice. |
+| `ended` | The round check replied `end: true` | Returns the question or slate the clarify policy produced. |
 
 - `usage` is the sum over all model calls. Go charges it to the shared daily token budget.
 - `model_calls` and `model_ms` go to the done event's `timing`.
 - A non-200 status, a body over 64 KB, invalid JSON or an unknown `kind` counts as an engine failure. The run is then charged its whole `max_run_tokens` share, because nothing says what the engine spent.
 
-Picks accepted by the tool server always win, whatever `kind` says.
+Picks accepted by the tool server, and a question or slate from the round check, always win, whatever `kind` says or however the engine call fails.
+
+Go sends a W3C `traceparent` header with the request. Parent the engine's spans on it so both engines' runs read as one trace.
 
 ## Tools over MCP
 
 - `tools.url` serves MCP over streamable HTTP in stateless mode. Send `Authorization: Bearer <tools.token>` on every request.
 - The token is valid for this run only, and stops working when Go finishes the run. An unknown or expired token is refused with HTTP 401, and the engine should abort.
+- Once the run has ended, through accepted picks or the round check, every tool call returns `{"error":"this run has finished"}` and adds nothing to the person's stream.
 - `tools/list` returns the same seven tools and raw JSON schemas the Go loop offers the model:
   - `search_catalog`, `find_similar`, `get_taste_profile` and `get_recommendations`;
   - `get_preferences` and `update_preference`, which have their own caps (2 reads and 4 writes) outside `max_tool_calls_per_run`;
@@ -88,6 +92,18 @@ Picks accepted by the tool server always win, whatever `kind` says.
 - Each result is one text block holding the JSON the Go loop would put in its tool message. `isError` is true when the tool failed or refused the call. Send the text to the model either way, as the tool message for that call.
 - `present_picks` returns `{"status":"presented"}` when at least one pick was grounded; end the run with `kind: "picks"`. Otherwise it returns an error object explaining why, and the model may try again.
 - Call tools one at a time, in the order the model asked for them. Go records them in arrival order and assigns the IDs shown in the trace.
+
+## Round check
+
+After each model turn that asked for tools, once all of that turn's tool results are in and no `present_picks` was accepted, POST `{tools.url}round` with the same bearer token and the body `{}`. This is where the Go loop runs the clarify policy (`ASSISTANT_CLARIFY_POLICY`). Go decides once, on the first round that searched.
+
+```json
+{"end": false, "grounded": true}
+```
+
+- `end: true` means Go has ended the run, because the policy asked a question or showed a slate. Make no more model or tool calls and reply `kind: "ended"`.
+- `grounded` says whether tools have returned titles so far. It picks the nudge when the model next answers in text: `finish` when true, `search` when false. It is false until the first round check.
+- HTTP 401 means the token expired: abort with `kind: "error"`. On any other failure, carry on as if `end` were false and keep the last `grounded` value.
 
 ## What the engine must not do
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/harshilc/cinematch-backend/llm"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // Engine names, recorded in the audit log's model field as "<engine>/<model>"
@@ -72,6 +73,7 @@ const (
 	engineKindText   = "text"    // the model finished with a text reply
 	engineKindGaveUp = "gave_up" // a call or token cap ended the run
 	engineKindError  = "error"   // the model call failed
+	engineKindEnded  = "ended"   // the round check ended the run
 )
 
 type engineRequest struct {
@@ -139,26 +141,31 @@ func (r *RemoteRunner) Run(ctx context.Context, req Request, emit Emitter) Outco
 	defer release()
 
 	reply, err := r.call(ctx, r.request(req, token, run.snapshot()))
-	if err != nil {
-		if ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				run.emit(Event{EventError, ErrorData{Code: "timeout", Message: "The assistant took too long. Please try again."}})
-			}
-			return run.fail()
+	// Accepted picks or a clarify decision, reached through the tool server,
+	// are the run's answer whatever the engine reports or however it fails.
+	switch {
+	case err != nil && ctx.Err() != nil:
+		if run.settled() {
+			return run.outcome()
 		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			run.emit(Event{EventError, ErrorData{Code: "timeout", Message: "The assistant took too long. Please try again."}})
+		}
+		return run.fail()
+	case err != nil:
 		// The engine may have spent tokens before it failed, and nothing says
 		// how many, so the run is charged its whole share of the budget.
 		run.addUsage(llm.Usage{InputTokens: MaxRunTokens})
 		slog.Warn("assistant engine call failed", "engine", r.cfg.Engine, "error", err)
+		if run.settled() {
+			return run.outcome()
+		}
 		return run.finishGrounded(ctx, noticeOffline, "")
 	}
 	run.addUsage(llm.Usage{InputTokens: max(reply.Usage.InputTokens, 0), OutputTokens: max(reply.Usage.OutputTokens, 0)})
 	run.setTiming(Timing{ModelCalls: max(reply.ModelCalls, 0), ModelMS: max(reply.ModelMS, 0)})
-
-	// Picks accepted through the tool server end the run whatever the engine
-	// reports afterwards.
-	if out := run.outcome(); out.Status == StatusPicks {
-		return out
+	if run.settled() {
+		return run.outcome()
 	}
 	switch reply.Kind {
 	case engineKindText:
@@ -170,7 +177,7 @@ func (r *RemoteRunner) Run(ctx context.Context, req Request, emit Emitter) Outco
 		}
 		return run.finishGrounded(ctx, notice, "")
 	default:
-		// gave_up, picks the tool server never accepted, or an unknown kind.
+		// gave_up, or picks or an ending the tool server never recorded.
 		return run.finishGrounded(ctx, noticeSteps, cleanText(reply.Text, 600))
 	}
 }
@@ -212,6 +219,9 @@ func (r *RemoteRunner) call(ctx context.Context, body engineRequest) (engineRepl
 		return engineReply{}, fmt.Errorf("build engine request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	// traceparent lets the engine's spans join the run's trace. It carries
+	// only trace and span IDs.
+	propagation.TraceContext{}.Inject(callCtx, propagation.HeaderCarrier(httpReq.Header))
 	resp, err := r.client.Do(httpReq)
 	if err != nil {
 		return engineReply{}, fmt.Errorf("call engine: %w", err)
@@ -232,7 +242,7 @@ func (r *RemoteRunner) call(ctx context.Context, body engineRequest) (engineRepl
 		return engineReply{}, fmt.Errorf("decode engine reply: %w", err)
 	}
 	switch reply.Kind {
-	case engineKindPicks, engineKindText, engineKindGaveUp, engineKindError:
+	case engineKindPicks, engineKindText, engineKindGaveUp, engineKindError, engineKindEnded:
 		return reply, nil
 	}
 	return engineReply{}, fmt.Errorf("engine reply has unknown kind %q", cleanText(reply.Kind, 40))

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -39,6 +40,9 @@ type registeredRun struct {
 	mu         sync.Mutex
 	calls      int
 	picksCalls int
+	// clarifyChecked is set on the first round that searched, when the Go
+	// loop runs the clarify policy.
+	clarifyChecked bool
 }
 
 // nextCallID numbers calls in arrival order. Go assigns the IDs shown in the
@@ -54,6 +58,32 @@ func (r *registeredRun) nextCallID(tool string) (id string, traced bool) {
 		return fmt.Sprintf("r%d", r.calls), r.picksCalls <= maxToolCallsPerTurn
 	}
 	return fmt.Sprintf("r%d", r.calls), true
+}
+
+// roundReply answers POST /round.
+type roundReply struct {
+	// End means the run has ended and the engine must stop: the clarify
+	// policy asked a question or showed a slate, or the run finished.
+	End bool `json:"end"`
+	// Grounded reports whether tools have returned titles, which decides the
+	// nudge when the model next answers in text.
+	Grounded bool `json:"grounded"`
+}
+
+// checkRound is called by the engine after each model turn that called tools,
+// the point where the Go loop runs the clarify policy. The policy runs on the
+// first round that searched and never again, as in the Go loop.
+func (r *registeredRun) checkRound() roundReply {
+	r.mu.Lock()
+	check := !r.clarifyChecked && r.run.searched()
+	if check {
+		r.clarifyChecked = true
+	}
+	r.mu.Unlock()
+	if check {
+		r.run.clarify(r.ctx)
+	}
+	return roundReply{End: r.run.finished(), Grounded: r.run.hasGrounded()}
 }
 
 const runInfoKey = "cinematch.run"
@@ -75,12 +105,31 @@ func NewToolServer() *ToolServer {
 	}
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true})
-	t.handler = auth.RequireBearerToken(t.verify, nil)(streamable)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /round", t.round)
+	mux.Handle("/", streamable)
+	t.handler = auth.RequireBearerToken(t.verify, nil)(mux)
 	return t
 }
 
-// Handler serves MCP over streamable HTTP.
+// Handler serves MCP over streamable HTTP, and POST /round for the engine's
+// round check. Both need the run's bearer token.
 func (t *ToolServer) Handler() http.Handler { return t.handler }
+
+func (t *ToolServer) round(w http.ResponseWriter, r *http.Request) {
+	info := auth.TokenInfoFromContext(r.Context())
+	if info == nil {
+		http.Error(w, "no run for this token", http.StatusUnauthorized)
+		return
+	}
+	reg, _ := info.Extra[runInfoKey].(*registeredRun)
+	if reg == nil {
+		http.Error(w, "no run for this token", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(reg.checkRound())
+}
 
 // register makes a run callable with a fresh 256-bit token until release is
 // called or ttl passes.

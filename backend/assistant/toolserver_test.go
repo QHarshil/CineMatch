@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/harshilc/cinematch-backend/db"
+	"github.com/harshilc/cinematch-backend/llm"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -207,5 +208,155 @@ func TestToolServerKeepsRunsApart(t *testing.T) {
 	var problem map[string]string
 	if err := json.Unmarshal([]byte(toolText(t, result)), &problem); err != nil || problem["error"] == "" {
 		t.Fatalf("refusal is not an error object: %q", toolText(t, result))
+	}
+}
+
+// postRound calls the round check the way the engine does.
+func postRound(t *testing.T, url, token string) (int, roundReply) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(url, "/")+"/round", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("round: %v", err)
+	}
+	defer resp.Body.Close()
+	var reply roundReply
+	if resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
+			t.Fatalf("round reply: %v", err)
+		}
+	}
+	return resp.StatusCode, reply
+}
+
+// askingAgent runs the clarify policy in mode, always choosing to ask.
+func askingAgent(mode ClarifyMode, catalog *stubCatalog, titles *stubTitles) *Agent {
+	agent := newTestAgent(&scriptedModel{}, catalog, titles).WithClarifyPolicy(mode)
+	agent.policy = forcing(ActionAsk)
+	return agent
+}
+
+// registeredFor wraps run as the tool server does, for round checks without
+// HTTP.
+func registeredFor(run *runState) *registeredRun {
+	return &registeredRun{run: run, ctx: context.Background(), expires: time.Now().Add(time.Minute)}
+}
+
+func catalogCall(id, name, arguments string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: name, Arguments: arguments}}
+}
+
+// The round check is where the Go loop runs the clarify policy. When it asks,
+// the run ends there, and later calls are refused without adding events.
+func TestToolServerRoundCheckAsksLikeTheGoLoop(t *testing.T) {
+	tools := NewToolServer()
+	srv := httptest.NewServer(tools.Handler())
+	defer srv.Close()
+	agent := askingAgent(ClarifyOn, &stubCatalog{hits: eightTitles()}, &stubTitles{})
+	events, emit := collect()
+	run := agent.newRun(vagueRequest, emit)
+	token, release := tools.register(context.Background(), run, time.Minute)
+	defer release()
+	session, err := connectEngine(t, srv.URL, token)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	if status, reply := postRound(t, srv.URL, token); status != http.StatusOK || reply.End || reply.Grounded {
+		t.Fatalf("round before any tool: %d %+v", status, reply)
+	}
+	search := &mcp.CallToolParams{Name: toolSearchCatalog, Arguments: map[string]any{"query": "korean"}}
+	if _, err := session.CallTool(context.Background(), search); err != nil {
+		t.Fatal(err)
+	}
+	if status, reply := postRound(t, srv.URL, token); status != http.StatusOK || !reply.End || !reply.Grounded {
+		t.Fatalf("round after the search: %d %+v", status, reply)
+	}
+	out := run.outcome()
+	if out.Status != StatusAnswered || out.Message != "Films or series?" || out.Policy == nil || !out.Policy.Executed {
+		t.Fatalf("outcome %s %q, policy %+v", out.Status, out.Message, out.Policy)
+	}
+	want := []string{EventToolCall, EventToolResult, EventClarify, EventMessage}
+	if got := eventTypes(*events); !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+
+	again, err := session.CallTool(context.Background(), search)
+	if err != nil || again.IsError || toolText(t, again) != `{"error":"this run has finished"}` {
+		t.Fatalf("search after the run ended: err %v, result %+v", err, again)
+	}
+	picks, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: toolPresentPicks, Arguments: map[string]any{"message": "x", "picks": []map[string]string{{"ref": "t1", "reason": "y"}}},
+	})
+	if err != nil || !picks.IsError || !strings.Contains(toolText(t, picks), "this run has finished") {
+		t.Fatalf("present_picks after the run ended: err %v, result %+v", err, picks)
+	}
+	if got := eventTypes(*events); !slices.Equal(got, want) {
+		t.Fatalf("calls after the end added events: %v", got)
+	}
+	if run.outcome().Status != StatusAnswered {
+		t.Fatalf("outcome changed after the end: %+v", run.outcome())
+	}
+}
+
+// The Go loop checks once, on the first round that searched. A first round
+// with too few titles to narrow does not get a second chance.
+func TestToolServerRoundCheckDecidesOnTheFirstSearchedRoundOnly(t *testing.T) {
+	hits := eightTitles()
+	agent := askingAgent(ClarifyOn, &stubCatalog{hits: hits[:5]}, &stubTitles{similar: hits[5:]})
+	events, emit := collect()
+	run := agent.newRun(vagueRequest, emit)
+	reg := registeredFor(run)
+
+	run.execute(context.Background(), catalogCall("c1", toolSearchCatalog, `{"query":"korean"}`))
+	if reply := reg.checkRound(); reply.End || !reply.Grounded || run.outcome().Policy != nil {
+		t.Fatalf("first round with five titles: %+v, policy %+v", reply, run.outcome().Policy)
+	}
+	run.execute(context.Background(), catalogCall("c2", toolFindSimilar, `{"ref":"t1"}`))
+	if got := len(run.grounded.candidates()); got != 8 {
+		t.Fatalf("grounded %d titles, want 8", got)
+	}
+	if reply := reg.checkRound(); reply.End || run.outcome().Policy != nil {
+		t.Fatalf("second round decided: %+v, policy %+v", reply, run.outcome().Policy)
+	}
+	if slices.Contains(eventTypes(*events), EventClarify) {
+		t.Fatal("asked on a later round")
+	}
+}
+
+// Shadow mode records the decision at the round check and lets the run go on.
+func TestToolServerRoundCheckInShadowModeCarriesOn(t *testing.T) {
+	agent := askingAgent(ClarifyShadow, &stubCatalog{hits: eightTitles()}, &stubTitles{})
+	run := agent.newRun(vagueRequest, func(Event) {})
+	reg := registeredFor(run)
+
+	run.execute(context.Background(), catalogCall("c1", toolSearchCatalog, `{"query":"korean"}`))
+	reply := reg.checkRound()
+	p := run.outcome().Policy
+	if reply.End || !reply.Grounded || p == nil || p.Action != ActionAsk || p.Executed {
+		t.Fatalf("shadow round: %+v, policy %+v", reply, p)
+	}
+}
+
+func TestToolServerRoundCheckNeedsTheRunToken(t *testing.T) {
+	tools, agent, url := newToolServerHarness(t, &stubCatalog{})
+	run := agent.newRun(Request{UserID: "user-1"}, func(Event) {})
+	token, release := tools.register(context.Background(), run, time.Minute)
+
+	for name, tok := range map[string]string{"no token": "", "wrong token": strings.Repeat("x", 43)} {
+		if status, _ := postRound(t, url, tok); status != http.StatusUnauthorized {
+			t.Errorf("%s: status %d, want 401", name, status)
+		}
+	}
+	release()
+	if status, _ := postRound(t, url, token); status != http.StatusUnauthorized {
+		t.Errorf("released token: status %d, want 401", status)
 	}
 }

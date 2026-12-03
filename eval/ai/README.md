@@ -63,6 +63,42 @@ A request error always counts as a failure. The summary adds pick-level
 constraint satisfaction, ungrounded picks caught, fallbacks, mean tool calls,
 p50 and p95 latency, and tokens per run.
 
+## Conversations (`conversation.eval.ts`)
+
+This eval runs multi-turn cases through `POST /assistant` as the same eval
+account, on whichever engine the backend runs. Each request is built with
+`applyEvent` and `toTurns` from `frontend/src/lib/assistant-session.ts`, as the
+browser builds it, with one random `conversation_id` per conversation. After
+each turn it reads the account's active facets (not superseded, not expired)
+from `preference_facets` with the secret key. Preferences are cleared through
+`POST /assistant/preferences/forget` before and after each case, and at the
+start of the agent eval, so neither eval sees facets the other left.
+
+| Case | Turns | What passes |
+|------|-------|-------------|
+| retention | 2 | A thriller avoiding horror, then "Another one": no Horror picks in either turn, and an avoid-horror facet after each |
+| revision | 2 | Prefer French, then "Actually, Japanese instead of French": a prefer-Japanese facet, no prefer-French facet, and Japanese picks |
+| scope | 3 | "From now on, always avoid horror" saves the facet. A tonight-only comedy stays a session facet of the first conversation. A new conversation asking for a thriller gets no Horror picks |
+| deletion | 2 | Avoid horror is saved, deleted through the forget endpoint with the ID from the `preference` event, and gone; a new conversation still gets picks |
+| clarify-answer | 2 | "something good to watch", then an answer: picks, all films |
+
+- The answer sends the first option's label when the turn before emitted a
+  `clarify` event, as clicking that chip does, and "A film, please" otherwise.
+  A films-or-series chip sets the media type the picks must have; a chip for
+  another facet leaves it open.
+- The revision prompt names French because Go saves a facet as stated only
+  when the latest message names it, and an inferred write never replaces a
+  stated one.
+
+```bash
+npm run eval:conversation          # every case, 11 runs
+npm run eval:conversation scope    # one case by ID
+```
+
+It checks the quota covers every turn before the first run, keeps the 10.5 s
+spacing, prints one line per turn and a summary, and writes
+`results/conversation-*.json`.
+
 ## Results (September 28, 2026, with text-embedding-3-small)
 
 | Retrieval | Title MRR@10 | Description P@10 |

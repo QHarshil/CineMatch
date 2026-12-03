@@ -17,16 +17,9 @@
  */
 
 import { streamAssistant, type AssistantPick, type RunStatus } from "../../frontend/src/lib/assistant-stream.ts";
-import { mintToken, requireEnv, supabaseUrl, writeReport } from "./env.ts";
+import { mintToken, writeReport } from "./env.ts";
+import { API, LIKED_TITLES, MIN_SPACING_MS, clearPreferences, ensureEvalUser, ensureLikes, ensureQuota } from "./harness.ts";
 import { mean, percentile, round } from "./metrics.ts";
-
-const API = (process.env.EVAL_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
-// POST /assistant allows 6 requests a minute per user, so runs start at least
-// 10.5 s apart. Providers with tighter per-minute limits (Gemini's free tier
-// allows 15 requests, and a run makes 2 to 3) need EVAL_SPACING_MS raised.
-const MIN_SPACING_MS = Math.max(10_500, Number(process.env.EVAL_SPACING_MS ?? 0));
-const EVAL_EMAIL = process.env.EVAL_USER_EMAIL ?? "eval@cinematch.harshilc.com";
-const LIKED_TITLES = ["Arrival", "Interstellar", "The Martian"];
 
 type Category = "constraints" | "similar" | "taste" | "clarify" | "off_topic" | "injection";
 
@@ -97,46 +90,6 @@ interface RunRecord {
   model: string;
 }
 
-async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const key = requireEnv("SUPABASE_SECRET_KEY");
-  const res = await fetch(`${supabaseUrl()}/auth/v1/admin/${path}`, {
-    ...init,
-    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-  });
-  if (!res.ok) throw new Error(`auth admin ${path}: HTTP ${res.status} ${await res.text()}`);
-  return (await res.json()) as T;
-}
-
-/** Finds or creates the dedicated eval account. */
-async function ensureEvalUser(): Promise<string> {
-  for (let page = 1; page <= 20; page++) {
-    const { users } = await adminRequest<{ users: Array<{ id: string; email?: string }> }>(`users?page=${page}&per_page=100`);
-    const match = users.find((u) => u.email === EVAL_EMAIL);
-    if (match) return match.id;
-    if (users.length < 100) break;
-  }
-  const created = await adminRequest<{ id: string }>("users", {
-    method: "POST",
-    body: JSON.stringify({ email: EVAL_EMAIL, email_confirm: true, user_metadata: { purpose: "assistant evals" } }),
-  });
-  return created.id;
-}
-
-/** Gives the eval user a small, fixed taste profile through the public API. */
-async function ensureLikes(token: string): Promise<void> {
-  const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  for (const title of LIKED_TITLES) {
-    const res = await fetch(`${API}/search?q=${encodeURIComponent(title)}&limit=5`);
-    const results = (await res.json()) as Array<{ id: string; title: string }>;
-    const movie = results.find((m) => m.title === title);
-    if (!movie) throw new Error(`"${title}" not found for the eval taste profile`);
-    const state = (await (await fetch(`${API}/interactions?movie_id=${movie.id}`, { headers: auth })).json()) as { interactions: string[] };
-    if (!state.interactions.includes("like")) {
-      await fetch(`${API}/interactions`, { method: "POST", headers: auth, body: JSON.stringify({ movie_id: movie.id, type: "like" }) });
-    }
-  }
-}
-
 async function runCase(token: string, prompt: string): Promise<RunRecord> {
   const record: RunRecord = { status: "request_error", tools: [], picks: [], text: "", dropped: 0, latencyMs: 0, inputTokens: 0, outputTokens: 0, model: "" };
   const started = Date.now();
@@ -205,11 +158,9 @@ function evaluate(c: Case, r: RunRecord): string[] {
 async function main(): Promise<void> {
   const userId = await ensureEvalUser();
   const token = mintToken(userId);
-  const usage = (await (await fetch(`${API}/assistant/usage`, { headers: { Authorization: `Bearer ${token}` } })).json()) as { remaining: number; model_available: boolean };
-  if (usage.remaining < CASES.length && process.argv.length <= 2) {
-    throw new Error(`eval user has ${usage.remaining} runs left today; raise ASSISTANT_USER_DAILY_RUNS on the backend under test`);
-  }
-  if (!usage.model_available) throw new Error("the backend has no model configured or its budget is spent");
+  // Saved facets left by a conversation run would filter these picks.
+  await clearPreferences(token);
+  await ensureQuota(token, process.argv.length <= 2 ? CASES.length : 0);
   await ensureLikes(token);
 
   const only = new Set(process.argv.slice(2));

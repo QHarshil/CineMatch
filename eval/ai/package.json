@@ -8,8 +8,9 @@
   "scripts": {
     "eval:search": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON search.eval.ts",
     "eval:assistant": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON assistant.eval.ts",
+    "eval:conversation": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON conversation.eval.ts",
     "typecheck": "tsc",
-    "test": "node --test metrics.test.ts env.test.ts"
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test metrics.test.ts env.test.ts conversation.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.0",

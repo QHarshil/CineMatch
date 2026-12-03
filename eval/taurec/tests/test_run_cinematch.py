@@ -123,7 +123,7 @@ def import_probe(module: str, **extra_env: str) -> dict[str, Any]:
         "PATH": "/usr/bin:/bin",
         "HOME": str(TAUREC_DIR),
         "OPENAI_API_KEY": "sk-test",
-        "ANTHROPIC_API_KEY": "sk-test",
+        "GEMINI_API_KEY": "test",
         "HF_TOKEN": "hf-test",
         "LLM_API_KEY": "test",
         **extra_env,

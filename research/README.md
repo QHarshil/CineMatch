@@ -346,8 +346,8 @@ cd ../research
 - **Logging:** clarifysim draws every eligible action with equal probability and records the propensity.
 - **Split:** episodes go 80/20 by a hash of their id.
 - **Reward model:** ridge per action (alpha 1, bias unpenalized) for the hit and for the extra turn, fit on the training rows where that action was drawn. Reward is `hit - lambda * asked`.
-- **Policy:** the Go softmax over `beta` times the predicted reward, with the 0.05 floor. Its weights are `beta * (w_hit - lambda * w_asked)`, so the file drops into `backend/assistant/clarify_policy.json`. `beta` is chosen from 0.5 to 50 by self-normalized IPS on the training rows.
-- **Evaluation:** on the validation rows, IPS, self-normalized IPS and doubly robust estimates with 1,000-resample intervals, and the doubly robust difference from always-recommend. Baselines are always-recommend, ask whenever eligible, a top-gain threshold picked on the training rows, and the hand-set `clarify-v0`.
+- **Policy:** the Go softmax over `beta` times the predicted reward, with the 0.05 floor. Its weights are `beta * (w_hit - lambda * w_asked)`, so the file drops into `backend/assistant/clarify_policy.json`. `beta` is chosen from 0.5 to 1,000 by self-normalized IPS on the training rows.
+- **Evaluation:** on the validation rows, IPS, self-normalized IPS and doubly robust estimates with 1,000-resample intervals, and the paired doubly robust differences from always-recommend and `clarify-v0`. Baselines are always-recommend, ask whenever eligible, a top-gain threshold picked on the training rows, and the hand-set `clarify-v0`.
 - **Sensitivity:** the simulated person's answers are optimistic, since a right answer can never lose a hit. Log at `-wrong-answer` 0, 0.2 and 0.4 and train on each; each log gets its own weights folder and results file.
 - **Oracle check:** the simulator also logs every action's outcome. Its exact policy value sits next to each estimate to show whether the estimators are right. It is never used to fit or select.
 
@@ -364,7 +364,7 @@ Results on the ucm test users (4,126 episodes, 3,970 decided, 798 held out), as 
 - At the default setting (20% wrong answers, λ 0.1) the interval includes 0, so `clarify-v0` stays the shipped policy. Production keeps the policy in shadow to log real decisions.
 - The temperature ends at the top of its grid in most runs. Above about 100 the softmax is effectively greedy, so a larger grid would not change the policy.
 
-Features the simulator cannot produce (search similarity, turn index, known preferences) are constant zero in the log, so they get weight zero. Weights land in `$CINEMATCH_RESEARCH_DATA/clarify/` and the estimates in `results/clarify-policy-<date>.json`. The fixtures in `tests/fixtures/clarify/` are clarifysim output over synthetic episodes, and the tests check the Python probabilities against the ones Go logged.
+Features the simulator cannot produce (search similarity, turn index, known preferences) are constant zero in the log, so they get weight zero. Weights land in `$CINEMATCH_RESEARCH_DATA/clarify/` and the estimates in `results/clarify-policy-<date>-<log name>.json`. The fixtures in `tests/fixtures/clarify/` are clarifysim output over synthetic episodes, and the tests check the Python probabilities against the ones Go logged.
 
 ## License
 

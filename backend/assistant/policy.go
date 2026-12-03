@@ -221,14 +221,29 @@ func PlanClarify(in ClarifyInput) (ClarifyPlan, bool) {
 	if len(in.Candidates) < clarifyMinCandidates {
 		return ClarifyPlan{}, false
 	}
+	skip := pinnedFacets(in.Pinned)
+	plan := planClarify(in, len(in.Candidates), len(skip), facetGains(in.Candidates, skip))
+	if plan.Facet != "" {
+		plan.Slate = slateFor(in.Candidates, plan.Facet, plan.Options)
+		plan.Eligible[ActionSlate] = len(plan.Slate) >= 2
+	}
+	return plan, true
+}
+
+func pinnedFacets(pinned map[string]bool) map[string]bool {
 	skip := map[string]bool{}
-	for facet, pinned := range in.Pinned {
-		if pinned {
+	for facet, on := range pinned {
+		if on {
 			skip[facet] = true
 		}
 	}
-	gains := facetGains(in.Candidates, skip)
+	return skip
+}
 
+// planClarify computes the features over n candidates and whether
+// recommending or asking is eligible. A slate needs CineMatch titles, so
+// PlanClarify adds it.
+func planClarify(in ClarifyInput, n, constrained int, gains []facetGain) ClarifyPlan {
 	// Every feature is logged, zeros included, so each audit row is a full
 	// training example.
 	features := make(map[string]float64, len(clarifyFeatureNames))
@@ -236,8 +251,8 @@ func PlanClarify(in ClarifyInput) (ClarifyPlan, bool) {
 		features[name] = 0
 	}
 	features["bias"] = 1
-	features["log_candidates"] = math.Log1p(float64(len(in.Candidates)))
-	features["constrained_facets"] = float64(len(skip))
+	features["log_candidates"] = math.Log1p(float64(n))
+	features["constrained_facets"] = float64(constrained)
 	features["log_query_words"] = math.Log1p(float64(in.QueryWords))
 	features["turn_index"] = float64(min(in.TurnIndex, 10)) / 10
 	features["known_preferences"] = float64(min(in.KnownPreferences, 10)) / 10
@@ -265,10 +280,8 @@ func PlanClarify(in ClarifyInput) (ClarifyPlan, bool) {
 		best := gains[0]
 		plan.Facet, plan.Question, plan.Options = best.facet, best.question, best.options
 		plan.Eligible[ActionAsk] = !in.AskedLastTurn
-		plan.Slate = slateFor(in.Candidates, best.facet, best.options)
-		plan.Eligible[ActionSlate] = len(plan.Slate) >= 2
 	}
-	return plan, true
+	return plan
 }
 
 func similarityAt(sims []*float64, i int) *float64 {

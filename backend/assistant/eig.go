@@ -245,21 +245,44 @@ func informationGain(p []float64, values [][]string, options []string, eps float
 	return max(before-after, 0)
 }
 
-// facetGains scores every facet not in skip over the candidates, best first.
-// A facet whose candidates share one value, or whose values are unknown, is
-// left out.
+// askableFacet is one facet the policy can ask about, with every
+// candidate's values for it in rank order. A benchmark harness supplies
+// these for titles that are not CineMatch rows.
+type askableFacet struct {
+	name     string
+	question string
+	label    func(value string) string
+	values   [][]string
+}
+
+// facetGains scores the clarify facets not in skip over CineMatch titles,
+// best first.
 func facetGains(candidates []db.Movie, skip map[string]bool) []facetGain {
-	p := rankPrior(len(candidates))
+	facets := make([]askableFacet, len(clarifyFacets))
+	for i, f := range clarifyFacets {
+		values := make([][]string, len(candidates))
+		for j, m := range candidates {
+			values[j] = f.values(m)
+		}
+		facets[i] = askableFacet{name: f.name, question: f.question, label: f.label, values: values}
+	}
+	return gainsOver(facets, len(candidates), skip)
+}
+
+// gainsOver scores every facet not in skip over n candidates, best first. A
+// facet whose candidates share one value, or whose values are unknown, is
+// left out.
+func gainsOver(facets []askableFacet, n int, skip map[string]bool) []facetGain {
+	p := rankPrior(n)
 	var gains []facetGain
-	for _, f := range clarifyFacets {
+	for _, f := range facets {
 		if skip[f.name] {
 			continue
 		}
-		values := make([][]string, len(candidates))
+		values := f.values
 		mass := map[string]float64{}
-		for i, m := range candidates {
-			values[i] = f.values(m)
-			for _, v := range values[i] {
+		for i, vs := range values {
+			for _, v := range vs {
 				mass[v] += p[i]
 			}
 		}

@@ -55,11 +55,15 @@ export async function ensureLikes(token: string): Promise<void> {
   }
 }
 
-/** Fails before any run when the eval user has fewer than `runs` runs left today or no model. */
+/**
+ * Fails before any run when the eval user has fewer than `runs` runs left
+ * today or no model. The usage endpoint reports the lower of the per-user and
+ * per-IP caps, so either can be the one to raise.
+ */
 export async function ensureQuota(token: string, runs: number): Promise<void> {
   const usage = (await (await fetch(`${API}/assistant/usage`, { headers: { Authorization: `Bearer ${token}` } })).json()) as { remaining: number; model_available: boolean };
   if (usage.remaining < runs) {
-    throw new Error(`eval user has ${usage.remaining} runs left today; raise ASSISTANT_USER_DAILY_RUNS on the backend under test`);
+    throw new Error(`eval user has ${usage.remaining} runs left today; raise ASSISTANT_USER_DAILY_RUNS and ASSISTANT_IP_DAILY_RUNS on the backend under test`);
   }
   if (!usage.model_available) throw new Error("the backend has no model configured or its budget is spent");
 }

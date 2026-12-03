@@ -762,7 +762,16 @@ def test_interrupting_needs_a_checkpointer():
 
 @pytest.mark.parametrize(
     "preset",
-    [{}, {"LANGSMITH_TRACING": "true", "LANGCHAIN_TRACING_V2": "true"}],
+    [{}]
+    + [
+        {name: "true"}
+        for name in (
+            "LANGSMITH_TRACING_V2",
+            "LANGCHAIN_TRACING_V2",
+            "LANGSMITH_TRACING",
+            "LANGCHAIN_TRACING",
+        )
+    ],
 )
 def test_package_turns_langsmith_tracing_off_before_langgraph_loads(preset):
     env = {
@@ -776,8 +785,7 @@ def test_package_turns_langsmith_tracing_off_before_langgraph_loads(preset):
         "loaded = 'langgraph' in sys.modules\n"
         "import cinematch_engine.graph\n"
         "from langsmith.utils import tracing_is_enabled\n"
-        "print(json.dumps([os.environ['LANGSMITH_TRACING'],\n"
-        "    os.environ['LANGCHAIN_TRACING_V2'], loaded, tracing_is_enabled()]))\n"
+        "print(json.dumps([loaded, tracing_is_enabled()]))\n"
     )
     out = subprocess.run(
         [sys.executable, "-c", script],
@@ -787,4 +795,4 @@ def test_package_turns_langsmith_tracing_off_before_langgraph_loads(preset):
         text=True,
         check=True,
     )
-    assert json.loads(out.stdout) == ["false", "false", False, False]
+    assert json.loads(out.stdout) == [False, False]

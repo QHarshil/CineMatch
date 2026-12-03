@@ -69,8 +69,8 @@ and policy checks see exactly the calls the loop made.
 }
 ```
 
-- `run_id` is `<task>/<trial>/<turn>` and seeds the clarify policy's draw, so
-  a rerun makes the same decisions.
+- `run_id` is `<task>/<trial>/<turn>`, required, and seeds the clarify
+  policy's draw, so a rerun makes the same decisions.
 - `turns` is the whole text history, oldest first, ending with the user's
   latest message. It holds no tool calls or results: CineMatch sends text
   history only, so the loop searches again in each turn. Each bridge keeps
@@ -114,6 +114,10 @@ and policy checks see exactly the calls the loop made.
 
 - `arguments` is always a JSON object. Arguments that are not valid JSON are
   sent as `{}`.
+- A terminal `tool_call` also carries `text`: the model's own text from the
+  reply that made the call, trimmed, often empty. The runner sends it as the
+  agent's message with the call, as τ-Rec's stock agent does, so the
+  sponsored-disclosure check sees what the model said.
 - Calls the loop refuses never reach the runner. Each bridge answers them
   itself with CineMatch's messages: an unknown tool name, a call past 4 per
   model turn or 8 per agent turn, and a call after the turn ended.
@@ -125,6 +129,9 @@ and policy checks see exactly the calls the loop made.
   `item_id <id> did not come from a tool result in this turn. Use search_catalog or get_metadata first, or recommend a title they returned.`
   A missing or null `item_id`, or one of `""`, `null`, `none`, `n/a`, `nil`
   in any case, is τ-Rec's abstention and is forwarded.
+- Terminal arguments that are not a JSON object get the error
+  `<terminal_tool> arguments were not valid JSON`, and the model may try
+  again, as with `present_picks`.
 - After the terminal tool's `tool_result`, the turn ends.
 
 `done` ends the turn.
@@ -142,12 +149,14 @@ and policy checks see exactly the calls the loop made.
 
 | `kind` | Meaning | The runner sends the user |
 |--------|---------|---------------------------|
-| `text` | The model answered in text | `text` |
+| `text` | The model answered in text | `text`, the model's reply as written, trimmed |
 | `asked` | The clarify policy asked instead of the model | `text`, the question and its options on one line |
 | `terminal` | The terminal tool ran, which ends the trial | nothing |
-| `gave_up` | The loop ran out of model calls, tokens or tool calls, or the model call failed | `I could not finish that. Could you tell me more about what you want?` |
+| `gave_up` | The loop ran out of model calls, tokens or tool calls, or the model call failed | `I could not finish that. Tell me more about what you want.` |
 | `error` | The bridge could not run the turn | nothing; the trial scores 0 |
 
+- The `gave_up` message ends without a question mark on purpose: a short
+  question in the turn before makes the clarify policy skip asking.
 - `policy` is null unless the clarify policy ran. `executed` is false in
   shadow mode and when it chose to recommend.
 - An `error` carries a short `error` string. The runner then stops the bridge

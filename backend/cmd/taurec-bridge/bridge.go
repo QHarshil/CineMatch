@@ -41,6 +41,8 @@ func (m runMessage) problem() string {
 	switch {
 	case m.Type != "run":
 		return "expected a run message"
+	case m.RunID == "":
+		return "run has no run_id"
 	case len(m.Tools) == 0:
 		return "run has no tools"
 	case m.TerminalTool == "":
@@ -64,6 +66,8 @@ type toolCallMessage struct {
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+	// Text is set on the terminal call only.
+	Text *string `json:"text,omitempty"`
 }
 
 type toolResultMessage struct {
@@ -149,7 +153,11 @@ func (c *conn) write(v any) error {
 type pipeTools struct{ conn *conn }
 
 func (p *pipeTools) Call(_ context.Context, call assistant.HarnessCall) (assistant.HarnessResult, error) {
-	if err := p.conn.write(toolCallMessage{Type: "tool_call", ID: call.ID, Name: call.Name, Arguments: call.Arguments}); err != nil {
+	request := toolCallMessage{Type: "tool_call", ID: call.ID, Name: call.Name, Arguments: call.Arguments}
+	if call.Terminal {
+		request.Text = &call.Text
+	}
+	if err := p.conn.write(request); err != nil {
 		return assistant.HarnessResult{}, err
 	}
 	line, err := p.conn.read()

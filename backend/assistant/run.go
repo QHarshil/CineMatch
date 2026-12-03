@@ -125,6 +125,10 @@ func (s *runState) tokensUsed() int {
 }
 
 // recordModelCall adds one model call and its duration to the run's timing.
+// noteModelText ignores the text: CineMatch shows the model's words only
+// through present_picks' message and the text rule.
+func (s *runState) noteModelText(string) {}
+
 func (s *runState) recordModelCall(took time.Duration) {
 	s.mu.Lock()
 	s.out.Timing.ModelCalls++

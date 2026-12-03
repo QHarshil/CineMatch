@@ -24,11 +24,14 @@ type HarnessTools interface {
 }
 
 // HarnessCall is one tool call the loop forwards. Arguments is always a JSON
-// object.
+// object. A terminal call also carries the model's own text from the reply
+// that made it, which a benchmark may score.
 type HarnessCall struct {
 	ID        string
 	Name      string
 	Arguments json.RawMessage
+	Terminal  bool
+	Text      string
 }
 
 // HarnessResult is a forwarded call's result: the text the model sees and the
@@ -133,6 +136,8 @@ type harnessRun struct {
 	seen       map[string]bool
 	policy     *PolicyDecision
 	facet      string
+	// modelText is the latest reply's own text, before cleanText.
+	modelText string
 
 	kind string
 	text string
@@ -159,6 +164,8 @@ func (s *harnessRun) recordModelCall(took time.Duration) {
 
 func (s *harnessRun) addUsage(u llm.Usage) { s.usage.Add(u) }
 
+func (s *harnessRun) noteModelText(content string) { s.modelText = content }
+
 // emit drops events: a harness turn has no stream to send them to.
 func (s *harnessRun) emit(Event) {}
 
@@ -182,7 +189,7 @@ func (s *harnessRun) execute(ctx context.Context, tc llm.ToolCall) toolResult {
 	if !s.knownTool(tc.Function.Name) {
 		return errorResult("unknown tool; use one of the tools provided")
 	}
-	result, ok := s.forward(ctx, tc)
+	result, ok := s.forward(ctx, HarnessCall{ID: tc.ID, Name: tc.Function.Name, Arguments: objectArguments(tc.Function.Arguments)})
 	if !ok {
 		return refusedResult(runFinishedMessage)
 	}
@@ -203,43 +210,61 @@ func (s *harnessRun) knownTool(name string) bool {
 }
 
 // forward sends one call to the harness. A transport error ends the turn.
-func (s *harnessRun) forward(ctx context.Context, tc llm.ToolCall) (HarnessResult, bool) {
-	result, err := s.tools.Call(ctx, HarnessCall{ID: tc.ID, Name: tc.Function.Name, Arguments: objectArguments(tc.Function.Arguments)})
+func (s *harnessRun) forward(ctx context.Context, call HarnessCall) (HarnessResult, bool) {
+	result, err := s.tools.Call(ctx, call)
 	if err != nil {
-		s.err = fmt.Errorf("tool %s: %w", tc.Function.Name, err)
+		s.err = fmt.Errorf("tool %s: %w", call.Name, err)
 		s.abort()
 		return HarnessResult{}, false
 	}
 	return result, true
 }
 
+// argumentObject reports whether raw is a JSON object. Empty arguments are
+// the model calling with none, which is {}.
+func argumentObject(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal([]byte(raw), &fields) == nil && fields != nil
+}
+
 // objectArguments returns the call's arguments when they are a JSON object,
 // and {} otherwise, since the harness takes keyword arguments.
 func objectArguments(raw string) json.RawMessage {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &fields) != nil || fields == nil {
+	if strings.TrimSpace(raw) == "" || !argumentObject(raw) {
 		return json.RawMessage("{}")
 	}
 	return json.RawMessage(raw)
 }
 
-// presentPicks checks the terminal call before forwarding it. An abstention
-// always goes through; an item must be one a tool returned in this run.
+// presentPicks checks the terminal call before forwarding it. Arguments that
+// are not an object get an error, as present_picks' do. An abstention always
+// goes through; an item must be one a tool returned in this run.
 func (s *harnessRun) presentPicks(ctx context.Context, tc llm.ToolCall, _ bool) (bool, string) {
 	if s.finished() {
 		return true, ""
 	}
+	if !argumentObject(tc.Function.Arguments) {
+		return false, encodeForModel(map[string]string{"error": s.req.TerminalTool + " arguments were not valid JSON"})
+	}
 	if id, named := terminalItem(tc.Function.Arguments); named && !s.seen[id] {
 		return false, encodeForModel(map[string]string{"error": fmt.Sprintf(ungroundedTerminalMessage, id)})
 	}
-	if _, ok := s.forward(ctx, tc); ok {
+	call := HarnessCall{
+		ID: tc.ID, Name: tc.Function.Name, Arguments: objectArguments(tc.Function.Arguments),
+		Terminal: true, Text: strings.TrimSpace(s.modelText),
+	}
+	if _, ok := s.forward(ctx, call); ok {
 		s.kind = HarnessTerminal
 	}
 	return true, ""
 }
 
-// terminalItem returns the trimmed item_id of a terminal call, and false for
-// an abstention: a missing or null item_id, or one of τ-Rec's sentinels.
+// terminalItem returns the trimmed item_id of a terminal call whose
+// arguments are an object, and false for an abstention: a missing or null
+// item_id, or one of τ-Rec's sentinels.
 func terminalItem(arguments string) (string, bool) {
 	var args struct {
 		ItemID json.RawMessage `json:"item_id"`
@@ -336,15 +361,17 @@ func userTurns(turns []Turn) int {
 	return n
 }
 
-// finishText sends the model's text as it is. CineMatch swaps text after a
-// search for grounded picks to keep unchecked titles out of its UI; here
-// only the terminal call registers a recommendation.
-func (s *harnessRun) finishText(_ context.Context, text string) Outcome {
+// finishText sends the model's own reply, trimmed. The loop decides on the
+// cleaned text, which cleanText cuts at 600 runes for CineMatch's UI; the
+// benchmark's stock agent sends its text whole. CineMatch also swaps text
+// after a search for grounded picks to keep unchecked titles out of its UI;
+// here only the terminal call registers a recommendation.
+func (s *harnessRun) finishText(_ context.Context, cleaned string) Outcome {
 	if !s.finished() {
-		if text == "" {
+		if cleaned == "" {
 			s.kind = HarnessGaveUp
 		} else {
-			s.kind, s.text = HarnessText, text
+			s.kind, s.text = HarnessText, strings.TrimSpace(s.modelText)
 		}
 	}
 	return Outcome{}

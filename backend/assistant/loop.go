@@ -17,6 +17,8 @@ type loopRun interface {
 	tokensUsed() int
 	recordModelCall(took time.Duration)
 	addUsage(u llm.Usage)
+	// noteModelText sees each reply's own text before the loop acts on it.
+	noteModelText(content string)
 	emit(e Event)
 	// hasGrounded reports whether tools returned titles the run can show.
 	hasGrounded() bool
@@ -80,6 +82,7 @@ func (a *Agent) runLoop(ctx context.Context, run loopRun, spec loopSpec, message
 			return run.finishGrounded(ctx, notice, "")
 		}
 		run.addUsage(completion.Usage)
+		run.noteModelText(completion.Message.Content)
 		lastInput = completion.Usage.InputTokens
 
 		calls := completion.Message.ToolCalls

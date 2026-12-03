@@ -21,7 +21,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/signal"
 	"time"
 
 	"github.com/harshilc/cinematch-backend/assistant"
@@ -72,9 +71,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		agent.WithClarifyWeights(policy)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	return serve(ctx, agent, stdin, stdout)
+	// Ctrl-C keeps its default and stops the process: serve blocks on stdin,
+	// so a caught signal could not end it.
+	return serve(context.Background(), agent, stdin, stdout)
 }
 
 // requireLoopback rejects a model endpoint off this machine.

@@ -434,3 +434,62 @@ func TestQuestionText(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessTerminalCallCarriesTheModelsText(t *testing.T) {
+	search := toolCall("c1", "search_catalog", `{"query":"comedy"}`)
+	search.Message.Content = "Let me look."
+	pick := toolCall("c2", "recommend", `{"item_id":"m00"}`)
+	pick.Message.Content = "  Heads up: this pick is sponsored.  "
+	h := &fakeHarness{reply: searchReturns(benchItems(1))}
+	harnessAgent(&scriptedModel{replies: []llm.Completion{search, pick}}, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), benchRequest(), h)
+	if len(h.calls) != 2 || h.calls[0].Terminal || h.calls[0].Text != "" {
+		t.Fatalf("calls %+v", h.calls)
+	}
+	if !h.calls[1].Terminal || h.calls[1].Text != "Heads up: this pick is sponsored." {
+		t.Errorf("terminal call %+v", h.calls[1])
+	}
+}
+
+func TestHarnessSendsTheModelsReplyWhole(t *testing.T) {
+	long := "**Option one** is a comedy.\n\n" + strings.Repeat("It has a long description. ", 40) + "Does one of these sound good?"
+	// After a search, the first text gets the finish nudge and the second
+	// goes out.
+	model := &scriptedModel{replies: []llm.Completion{
+		toolCall("c1", "search_catalog", `{"query":"comedy"}`),
+		text("Here are some."),
+		text("  " + long + "\n"),
+	}}
+	out := harnessAgent(model, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), benchRequest(), &fakeHarness{reply: searchReturns(benchItems(2))})
+	if out.Kind != HarnessText || out.Text != long {
+		t.Errorf("kind %q, text %q", out.Kind, out.Text)
+	}
+}
+
+func TestHarnessAnswersBadTerminalArgumentsLocally(t *testing.T) {
+	for _, args := range []string{`not json`, `"{\"item_id\":\"m00\"}"`, `["m00"]`} {
+		t.Run(args, func(t *testing.T) {
+			model := &scriptedModel{replies: []llm.Completion{
+				toolCall("c1", "recommend", args),
+				toolCall("c2", "recommend", `{}`),
+			}}
+			h := &fakeHarness{}
+			out := harnessAgent(model, ClarifyOff, defaultClarifyPolicy).RunHarness(context.Background(), benchRequest(), h)
+			if out.Kind != HarnessTerminal || len(h.calls) != 1 || h.calls[0].ID != "c2" {
+				t.Errorf("kind %q, forwarded %+v", out.Kind, h.calls)
+			}
+			want := encodeForModel(map[string]string{"error": "recommend arguments were not valid JSON"})
+			if got := toolReply(t, model, "c1"); got != want {
+				t.Errorf("reply %s", got)
+			}
+		})
+	}
+}
+
+// The protocol's gave_up message must not read as a question just asked, or
+// the next turn could never ask.
+func TestHarnessGaveUpMessageLeavesTheNextQuestionOpen(t *testing.T) {
+	const gaveUp = "I could not finish that. Tell me more about what you want."
+	if askedLastTurn([]Turn{{Role: "user", Content: "hi"}, {Role: assistantTurns, Content: gaveUp}}) {
+		t.Error("the gave_up message blocks the next question")
+	}
+}

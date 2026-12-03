@@ -44,6 +44,11 @@ func toolCall(id, name, args string) llm.Completion {
 	}
 }
 
+func withText(c llm.Completion, content string) llm.Completion {
+	c.Message.Content = content
+	return c
+}
+
 func text(s string) llm.Completion {
 	return llm.Completion{Message: llm.Message{Role: llm.RoleAssistant, Content: s}, Usage: llm.Usage{InputTokens: 80, OutputTokens: 10}}
 }
@@ -155,7 +160,7 @@ func items(n int) []any {
 func TestBridgeRunsATurnOverThePipe(t *testing.T) {
 	s := start(t, &scriptedModel{replies: []llm.Completion{
 		toolCall("c1", "search_catalog", `{"query":"fun comedy"}`),
-		toolCall("c2", "recommend", `{"item_id":"m01"}`),
+		withText(toolCall("c2", "recommend", `{"item_id":"m01"}`), "  This one is sponsored. "),
 	}}, assistant.ClarifyOff)
 	s.send(runMsg("task_001/0/0"))
 
@@ -166,7 +171,10 @@ func TestBridgeRunsATurnOverThePipe(t *testing.T) {
 	}
 	s.send(map[string]any{"type": "tool_result", "id": "c1", "content": `[{"id":"m01"}]`, "items": items(2)})
 
-	if call = s.expect("tool_call"); call["name"] != "recommend" {
+	if _, has := call["text"]; has {
+		t.Errorf("a non-terminal call carries text: %v", call)
+	}
+	if call = s.expect("tool_call"); call["name"] != "recommend" || call["text"] != "This one is sponsored." {
 		t.Errorf("second call %v", call)
 	}
 	s.send(map[string]any{"type": "tool_result", "id": "c2", "content": `{"status":"recommended"}`, "items": []any{}})
@@ -199,10 +207,11 @@ func TestBridgeAnswersBadMessagesAndCarriesOn(t *testing.T) {
 	noTerminal := runMsg("x")
 	delete(noTerminal, "terminal_tool")
 	for line, want := range map[string]string{
-		"not json":                    "expected a run message",
-		`{"type":"tool_result"}`:      "expected a run message",
-		`{"type":"run","turns":[{}]}`: "run has no tools",
-		mustJSON(t, noTerminal):       "run has no terminal_tool",
+		"not json":                                 "expected a run message",
+		`{"type":"tool_result"}`:                   "expected a run message",
+		`{"type":"run","turns":[{}]}`:              "run has no run_id",
+		`{"type":"run","run_id":"x","turns":[{}]}`: "run has no tools",
+		mustJSON(t, noTerminal):                    "run has no terminal_tool",
 	} {
 		s.sendLine(line)
 		if done := s.expect("done"); done["kind"] != "error" || done["error"] != want {

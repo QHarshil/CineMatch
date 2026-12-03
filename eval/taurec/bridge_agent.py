@@ -19,11 +19,13 @@ from typing import IO, Any
 
 from tau_rec.agents.base import AgentResponse, BaseAgent
 from tau_rec.data_model.catalog import Catalog, Movie
-from tau_rec.data_model.conversation import ConversationTrace, Message, Role
+from tau_rec.data_model.conversation import ConversationTrace
 
 TERMINAL_TOOL = "recommend"
 SEARCH_TOOLS = ["search_catalog", "get_metadata"]
-GAVE_UP_REPLY = "I could not finish that. Could you tell me more about what you want?"
+# No question mark: a question in the turn before stops the clarify policy
+# from asking.
+GAVE_UP_REPLY = "I could not finish that. Tell me more about what you want."
 
 FACETS: list[dict[str, Any]] = [
     {"name": "genre", "question": "Which of these is closest to what you want?"},
@@ -391,7 +393,13 @@ class BridgeAgent(BaseAgent):
         if kind == "tool_call":
             call = parse_tool_call(message)
             self._pending = call
-            return AgentResponse(message=None, tool_calls=[call])
+            # The Orchestrator records the message that comes with recommend,
+            # as it does the stock agent's, and the sponsored-disclosure check
+            # reads it. Other calls' messages it drops.
+            text = message.get("text") if call["name"] == TERMINAL_TOOL else None
+            if text is not None and not isinstance(text, str):
+                raise BridgeError("terminal tool_call text is not a string")
+            return AgentResponse(message=text or None, tool_calls=[call])
         if kind == "done":
             return AgentResponse(message=self._close_turn(message))
         raise BridgeError(f"expected tool_call or done, got {kind!r}")
@@ -440,12 +448,6 @@ class BridgeAgent(BaseAgent):
             raise BridgeError(f"bridge error: {done.get('error') or 'no detail'}")
         if kind != "terminal":
             raise BridgeError(f"terminal call ended the turn as {kind!r}")
-        # The Orchestrator records text the stock agent sends with its
-        # recommend call. Doing the same here keeps the sponsored-disclosure
-        # check, which reads the last two agent messages, level across arms.
-        text = done.get("text")
-        if isinstance(text, str) and text.strip():
-            trace.add_message(Message(role=Role.AGENT, content=text))
 
     def _record(self, done: dict[str, Any]) -> None:
         usage = done.get("usage")

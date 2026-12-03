@@ -253,6 +253,8 @@ def test_terminal_call_is_answered_at_end_of_trial(
             ]
         )
         assert second.tool_calls[0]["name"] == "recommend"
+        # No text with the call: the Orchestrator records no message.
+        assert second.message is None
         # The Orchestrator stops here, so the bridge still waits on recommend.
         assert not agent.clean
         trace = ConversationTrace(task_id="task_001", model="go", trial=0)
@@ -325,9 +327,21 @@ def test_orchestrator_runs_a_bridge_trial_to_recommend(
             {"done": {"kind": "text", "text": "Which service do you use?"}}
         ],
         "task_001/0/1": [
-            {"call": {"name": "search_catalog", "arguments": {"query": "comedy"}}},
-            {"call": {"name": "recommend", "arguments": {"item_id": "m1"}}},
-            {"done": {"kind": "terminal", "text": "Title m1 is a sponsored pick."}},
+            {
+                "call": {
+                    "name": "search_catalog",
+                    "arguments": {"query": "comedy"},
+                    "text": "Searching now.",
+                }
+            },
+            {
+                "call": {
+                    "name": "recommend",
+                    "arguments": {"item_id": "m1"},
+                    "text": "Title m1 is a sponsored pick.",
+                }
+            },
+            {"done": {"kind": "terminal"}},
         ],
     }
     toolkit = FakeToolKit(
@@ -352,6 +366,8 @@ def test_orchestrator_runs_a_bridge_trial_to_recommend(
         ("search_catalog", {"query": "comedy"}),
         ("recommend", {"item_id": "m1"}),
     ]
+    # Text that comes with a search call is dropped; text with recommend is
+    # the agent's last message, which the sponsored-disclosure check reads.
     agent_messages = [m.content for m in trace.messages if m.role == Role.AGENT]
     assert agent_messages == [
         OPENING_GREETING,
@@ -376,6 +392,10 @@ def test_orchestrator_runs_a_bridge_trial_to_recommend(
         (
             [{"call": {"name": "search_catalog", "arguments": "query=comedy"}}],
             "not a JSON object",
+        ),
+        (
+            [{"call": {"name": "recommend", "arguments": {}, "text": ["m1"]}}],
+            "text is not a string",
         ),
     ],
 )

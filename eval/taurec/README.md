@@ -224,8 +224,14 @@ own tokenizer with prefill-only calls:
 | gemma3: the largest simulator system prompt | 503 |
 
 - A bridge sends the last 8 text turns and this turn's tool results, and
-  forwards at most 8 calls per agent turn. 16384 fits a turn with about four
-  full-size searches. The 8-call worst case is about 24,000 tokens.
+  each model call in a turn resends the turn's earlier results. 16384 fits
+  about four full-size searches in one prompt; availability and metadata
+  results are under 300 tokens each.
+- Under the production caps (`go-prod`: 8 calls and 24,000 tokens a turn) a
+  prompt stays under about 24,000 tokens. Under the benchmark caps (24 calls
+  and 96,000 tokens, summed over the turn's model calls) a turn of one
+  full-size search per model call runs out of tokens after about eight, with
+  a last prompt near 21,000.
 - The stock agent keeps every tool result of the trial in its history, so it
   passes 16384 after about five full-size searches in one trial.
 - The simulator sees text only: its prompt and at most 20 exchanges, well
@@ -233,7 +239,7 @@ own tokenizer with prefill-only calls:
 
 Ollama cuts a prompt that is over the context length to fit and does not
 fail the call, so a run will not report it. If memory allows, 32768 on the
-agent server covers the 8-call worst case.
+agent server covers both cap sets.
 
 ### Runs
 
@@ -246,34 +252,38 @@ Smoke run, 3 tasks and 1 trial:
 Full run, 60 tasks and 4 trials per arm:
 
 ```sh
-for arm in stock go go-policy go-ask langgraph; do
+for arm in stock go go-prod go-policy go-ask langgraph; do
   .venv/bin/python run_cinematch.py --arm "$arm" --tasks all --trials 4
 done
 ```
 
 | Flag | Default |
 |------|---------|
-| `--arm` | required: `stock`, `go`, `go-policy`, `go-ask` or `langgraph` |
+| `--arm` | required: `stock`, `go`, `go-prod`, `go-policy`, `go-ask` or `langgraph` |
 | `--tasks` | `all`; or a count from the first task; or ids such as `task_001,task_007` |
 | `--trials` | `4` per task |
 | `--out` | `results/<arm>-<time>` |
 | `--agent-base-url` | `http://127.0.0.1:11434`. The bridges get it with `/v1` as `--base-url`. |
 | `--simulator-base-url` | `http://127.0.0.1:11435` |
-| `--policy` | the clarify weights file for `go-policy` or `go-ask` |
+| `--policy` | the clarify weights file for `go-policy` or `go-ask`; refused on the other arms |
 | `--bridge-command`, `--bridge-cwd` | replace the arm's bridge command line, split as a shell would |
 | `--read-timeout` | `600` seconds to wait for each bridge message |
 | `--no-preflight` | skip the check that each server lists its model |
 
 Both URLs must be http on loopback with a port. The default bridge commands:
 
-| Arm | Command | Directory |
-|-----|---------|-----------|
-| `go` | `go run ./cmd/taurec-bridge --clarify off` | `backend/` |
-| `go-policy` | `go run ./cmd/taurec-bridge --clarify on` | `backend/` |
-| `go-ask` | `go run ./cmd/taurec-bridge --clarify on --policy eval/taurec/policies/ask-when-eligible.json` | `backend/` |
-| `langgraph` | `langgraph-engine/.venv/bin/python -m cinematch_engine.harness` | `langgraph-engine/` |
+| Arm | Command | Directory | `limits` |
+|-----|---------|-----------|----------|
+| `go` | `go run ./cmd/taurec-bridge --clarify off` | `backend/` | benchmark |
+| `go-prod` | `go run ./cmd/taurec-bridge --clarify off` | `backend/` | none |
+| `go-policy` | `go run ./cmd/taurec-bridge --clarify on` | `backend/` | benchmark |
+| `go-ask` | `go run ./cmd/taurec-bridge --clarify on --policy eval/taurec/policies/ask-when-eligible.json` | `backend/` | benchmark |
+| `langgraph` | `langgraph-engine/.venv/bin/python -m cinematch_engine.harness` | `langgraph-engine/` | benchmark |
 
-Paths are passed absolute, and each command ends with `--base-url`.
+Paths are passed absolute, and each command ends with `--base-url`. The
+benchmark `limits` are 12 model calls, 24 tool calls and 96,000 tokens a
+turn, set once as `BRIDGE_LIMITS` in `run_cinematch.py`. `go-prod`'s run
+messages carry no `limits`, so its bridge keeps the production caps.
 
 The stock arm is τ-Rec's `LiteLLMAgent` on `ollama_chat/qwen3:8b` with
 `reasoning_effort="none"`. litellm 1.83.0 maps any value other than `low`,
@@ -299,9 +309,9 @@ environment.
 
 Each run writes to its `--out` directory:
 
-- `manifest.json`: arm, models, URLs, bridge command, the clarify weights'
-  hash, τ-Rec's data hashes and both commits. It is written before the first
-  trial.
+- `manifest.json`: arm, models, URLs, bridge command, `bridge_limits` (null
+  for production caps), the clarify weights' hash, τ-Rec's data hashes and
+  both commits. It is written before the first trial.
 - `trials.jsonl`: one line per trial with its reward, constraint and policy
   results, stop reason, tool calls, recommendation, agent and simulator
   usage, clarify decisions, the bridge's turns and latency.

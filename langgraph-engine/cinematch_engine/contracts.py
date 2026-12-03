@@ -24,8 +24,8 @@ ERROR: Final = "error"
 """A model call failed; error_code says how."""
 
 ENDED: Final = "ended"
-"""The tool server refused the run token with HTTP 401, so Go has finished
-the run and stopped waiting for this reply."""
+"""The round check replied end: Go ended the run with the clarify policy's
+question or slate."""
 
 Kind = Literal["picks", "text", "gave_up", "error", "ended"]
 
@@ -145,8 +145,10 @@ class ToolResult:
 @dataclass(frozen=True)
 class RoundReply:
     """The tool server's view of the run after a round of tool calls. end is
-    true once present_picks was accepted. grounded is true once a tool returned
-    catalog titles, which picks the finish nudge over the search nudge."""
+    true once Go has ended the run, with the clarify policy's question or slate
+    or otherwise; the engine then stops and replies ENDED. grounded is true once
+    a tool returned catalog titles, which picks the finish nudge over the search
+    nudge."""
 
     end: bool
     grounded: bool
@@ -165,8 +167,8 @@ class ModelError(Exception):
 
 class ToolsUnauthorized(Exception):
     """The tool server refused the run token with HTTP 401, because the token
-    is unknown or Go has finished the run. The engine stops and replies
-    ENDED."""
+    is unknown or has expired. The engine stops and replies ERROR with
+    error_code "tools_unauthorized"."""
 
 
 class ChatModel(Protocol):

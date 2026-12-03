@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/harshilc/cinematch-backend/db"
@@ -15,6 +17,8 @@ import (
 const (
 	retrievalCandidateCount = 50 // Stage-1: candidates passed to the ranker
 	recommendedMovieCount   = 20 // final count returned after ranking
+	// rrfK is the usual reciprocal rank fusion constant, as in hybrid search.
+	rrfK = 60
 )
 
 // MovieRanker re-scores Stage-1 candidates via the Python ranker service.
@@ -32,11 +36,21 @@ type RecommendationStore interface {
 	NearestLikedTitles(ctx context.Context, userID string, movieIDs []string) ([]db.LikedMatch, error)
 }
 
+// NeighborRetriever finds the titles whose EASE top-20 neighbours include the
+// user's latest likes and watches (migration 0018). Implemented by
+// db.SupabaseClient.
+type NeighborRetriever interface {
+	MatchMoviesByNeighbors(ctx context.Context, userID string, limit int) ([]db.NeighborCandidate, error)
+}
+
 // Recommendation is a ranked feed plus how it was produced.
 type Recommendation struct {
 	Movies       []db.Movie `json:"movies"`
 	Source       string     `json:"source"` // "personalized" | "popular" | "similarity_fallback"
 	ModelVersion string     `json:"model_version,omitempty"`
+	// Retrieval names the candidate sources of a personalized feed: "knn",
+	// or "knn+neighbors" when neighbour retrieval added candidates.
+	Retrieval string `json:"retrieval,omitempty"`
 	// Explanations are keyed by movie ID; absent for popular feeds.
 	Explanations map[string]Explanation `json:"explanations,omitempty"`
 }
@@ -68,19 +82,37 @@ func (e pipelineError) Error() string { return string(e) }
 //	Stage 1: match_movies_for_user RPC -> top-50 unseen titles near the taste vector
 //	Stage 2: POST candidates to Python ranker -> re-scored top-20
 //
+// With neighbour retrieval on, Stage 1 also reads match_movies_by_neighbors
+// and fuses both lists by reciprocal rank before ranking. A failed neighbour
+// read leaves the Stage 1 list as it was.
+//
 // Cold-start fallback: users without a taste vector receive popular movies.
 // Ranker fallback: if the ranker is unreachable, candidates are returned
-// in their original cosine-similarity order so recommendations stay available.
+// in retrieval order so recommendations stay available.
 // Shared by GET /recommend and the assistant's recommendations tool.
 type RecommendationPipeline struct {
-	store  RecommendationStore
-	ranker MovieRanker
-	cache  PopularCache
+	store     RecommendationStore
+	ranker    MovieRanker
+	cache     PopularCache
+	neighbors NeighborRetriever
+}
+
+// PipelineOption configures a RecommendationPipeline.
+type PipelineOption func(*RecommendationPipeline)
+
+// WithNeighborRetrieval adds neighbour retrieval to Stage 1
+// (RECOMMEND_CF_SOURCE=ease).
+func WithNeighborRetrieval(neighbors NeighborRetriever) PipelineOption {
+	return func(p *RecommendationPipeline) { p.neighbors = neighbors }
 }
 
 // NewRecommendationPipeline wires the pipeline's dependencies.
-func NewRecommendationPipeline(store RecommendationStore, movieRanker MovieRanker, cache PopularCache) *RecommendationPipeline {
-	return &RecommendationPipeline{store: store, ranker: movieRanker, cache: cache}
+func NewRecommendationPipeline(store RecommendationStore, movieRanker MovieRanker, cache PopularCache, opts ...PipelineOption) *RecommendationPipeline {
+	p := &RecommendationPipeline{store: store, ranker: movieRanker, cache: cache}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // Recommend returns the user's ranked feed. Reads that do not depend on each
@@ -90,7 +122,14 @@ func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (
 	var wg sync.WaitGroup
 	var stats db.UserStats
 	var statsErr error
+	var neighbors []db.NeighborCandidate
+	var neighborsErr error
 	wg.Go(func() { stats, statsErr = p.store.UserInteractionStats(ctx, userID) })
+	if p.neighbors != nil {
+		wg.Go(func() {
+			neighbors, neighborsErr = p.neighbors.MatchMoviesByNeighbors(ctx, userID, retrievalCandidateCount)
+		})
+	}
 	candidates, err := p.store.MatchMoviesForUser(ctx, userID, retrievalCandidateCount)
 	wg.Wait()
 	if err != nil {
@@ -103,6 +142,13 @@ func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (
 	}
 	if len(candidates) == 0 {
 		return p.coldStart(ctx)
+	}
+	retrieval := "knn"
+	if neighborsErr != nil {
+		slog.Warn("neighbour retrieval failed, using stage-1 candidates only", "error", neighborsErr)
+	} else if len(neighbors) > 0 {
+		candidates = fuseCandidates(candidates, neighbors, retrievalCandidateCount)
+		retrieval = "knn+neighbors"
 	}
 	if statsErr != nil {
 		slog.Warn("failed to load user stats for ranker, using defaults", "error", statsErr)
@@ -119,12 +165,53 @@ func (p *RecommendationPipeline) Recommend(ctx context.Context, userID string) (
 	if err != nil {
 		slog.Warn("ranker unavailable, falling back to similarity order", "error", err)
 		feed := similarityFallback(candidates, recommendedMovieCount)
+		feed.Retrieval = retrieval
 		feed.Explanations = explain(candidates, feed.Movies, nil, liked)
 		return feed, nil
 	}
 	feed := rankedResponse(candidates, ranked)
+	feed.Retrieval = retrieval
 	feed.Explanations = explain(candidates, feed.Movies, ranked, liked)
 	return feed, nil
+}
+
+// fuseCandidates merges the taste-vector list and the neighbour list by
+// reciprocal rank fusion and keeps the best n. Both lists carry the same
+// cosine to the taste vector, so a title in both keeps one candidate. Ties go
+// to the lower movie ID so the order is stable.
+func fuseCandidates(knn []db.MovieCandidate, neighbors []db.NeighborCandidate, n int) []db.MovieCandidate {
+	type fused struct {
+		candidate db.MovieCandidate
+		score     float64
+	}
+	byID := make(map[string]*fused, len(knn)+len(neighbors))
+	order := make([]*fused, 0, len(knn)+len(neighbors))
+	add := func(c db.MovieCandidate, rank int) {
+		f, ok := byID[c.ID]
+		if !ok {
+			f = &fused{candidate: c}
+			byID[c.ID] = f
+			order = append(order, f)
+		}
+		f.score += 1 / float64(rrfK+rank+1)
+	}
+	for rank, c := range knn {
+		add(c, rank)
+	}
+	for rank, c := range neighbors {
+		add(c.MovieCandidate, rank)
+	}
+	slices.SortStableFunc(order, func(a, b *fused) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.candidate.ID, b.candidate.ID)
+	})
+	out := make([]db.MovieCandidate, 0, min(n, len(order)))
+	for _, f := range order[:min(n, len(order))] {
+		out = append(out, f.candidate)
+	}
+	return out
 }
 
 // coldStart serves popular titles to a user without a taste vector. The
@@ -208,8 +295,8 @@ func popularMoviesResponse(movies []db.Movie) Recommendation {
 	return Recommendation{Movies: movies, Source: "popular"}
 }
 
-// similarityFallback returns candidates in their original pgvector cosine-similarity
-// order when the ranker service is unreachable.
+// similarityFallback returns candidates in retrieval order (cosine order, or
+// fused order with neighbour retrieval) when the ranker service is unreachable.
 func similarityFallback(candidates []db.MovieCandidate, n int) Recommendation {
 	if len(candidates) > n {
 		candidates = candidates[:n]

@@ -20,6 +20,7 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `RANKER_URL` | no | `http://localhost:8000` |
 | `RANKER_MODEL` | no | `lambdamart-v1`; must match the version of the model the ranker loaded |
 | `RANKER_AUTH` | no | - (empty sends no credentials; `id_token` sends a Google ID token from the Cloud Run metadata server, for an IAM-only ranker) |
+| `RECOMMEND_CF_SOURCE` | no | `off` (empty or `off` uses the taste vector only; `ease` adds EASE neighbour retrieval from `item_neighbors`, migration 0018, fused by reciprocal rank) |
 | `PORT` | no | injected by Cloud Run/Render; falls back to `APP_PORT` then `8080` |
 | `APP_PORT` | no | `8080` |
 | `ALLOWED_ORIGINS` | no | `http://localhost:3000` |
@@ -150,7 +151,7 @@ The response includes a `source` field so the frontend knows what it got:
 | source | meaning |
 |--------|---------|
 | `personalized` | Full pipeline ran: pgvector retrieval then ranker re-scoring |
-| `similarity_fallback` | Ranker was unreachable; results in pgvector cosine order |
+| `similarity_fallback` | Ranker was unreachable; results in retrieval order |
 | `popular` | User has no interaction history yet (cold start) |
 
 ```json
@@ -158,6 +159,7 @@ The response includes a `source` field so the frontend knows what it got:
   "movies": [ ... ],
   "source": "personalized",
   "model_version": "lambdamart-v1",
+  "retrieval": "knn",
   "explanations": {
     "550e8400-e29b-41d4-a716-446655440000": {
       "similarity": 0.71,
@@ -168,7 +170,9 @@ The response includes a `source` field so the frontend knows what it got:
 }
 ```
 
-Titles the user already liked, watched, disliked, or skipped are excluded inside the `match_movies_for_user` RPC, so retrieval always returns 50 unseen candidates. Each pick carries an explanation:
+Titles the user already liked, watched, disliked, or skipped are excluded inside the `match_movies_for_user` RPC, so retrieval always returns 50 unseen candidates.
+
+With `RECOMMEND_CF_SOURCE=ease`, the `match_movies_by_neighbors` RPC runs alongside it. It sums EASE top-20 weights (migration 0018, fit on MovieLens 32M) from the user's 50 latest likes and watches, minus dislikes, and returns up to 50 unseen titles with the same cosine to the taste vector. The two lists are fused by reciprocal rank (k = 60) into the 50 the ranker scores. `retrieval` is `knn+neighbors` when the neighbour list added candidates and `knn` otherwise; a failed neighbour read only logs a warning. A user with no taste vector still gets the popular feed. Each pick carries an explanation:
 - `similarity` is the cosine similarity to the taste vector.
 - `because_you_liked` is the liked title closest to the pick, from the `nearest_liked_titles` RPC.
 - `factors` are the ranker's SHAP contributions.
@@ -305,6 +309,8 @@ If the model is unconfigured, rate limited, down, or over the daily budget, the 
 - Facets never feed the taste vector: `refresh_user_embedding` still reads only interactions.
 
 **Clarify or recommend.** After the first round of catalog tools, a policy decides once per run whether to recommend, ask one question, or show a diverse slate (one title per answer) that lets the person steer. It needs at least 6 candidates. For each facet (films or series, genre, era, language, length), Go computes the expected information gain of asking: a 1/(10+rank) prior over the candidates, and a 0.25 chance the person says either is fine. Facets the search already pinned are skipped. The policy is a linear softmax over 11 numeric features with a 0.05 floor on every eligible action, drawn with a seed from the run ID. Asking needs a gain of at least 0.25 bits and is never eligible right after a question. Questions and options are Go templates, so asking costs no model tokens. The weights live in `assistant/clarify_policy.json` (`clarify-v0` is set by hand and replaced once trained offline). The audit row records the version, the action, its propensity and the features, numbers only. The LangGraph engine does not run the policy yet.
+
+**Neighbour loader.** `go run ./cmd/loadneighbors -file <json>` loads the EASE top-20 lists from the research export (`python -m cinematch_research.export.item_neighbors`) into `item_neighbors` through `replace_item_neighbors`, which swaps the whole model in one transaction. It checks the file first (UUIDs, no self pairs or repeats, at most 20 neighbours a title, weights within ±1000) and reads `SUPABASE_URL` and `SUPABASE_SECRET_KEY` from the repo-root `.env`; `-dry-run` checks the file and loads nothing. The weights are derived from MovieLens, which allows non-commercial use only.
 
 **Clarify simulator.** `go run ./cmd/clarifysim -episodes <file> -policy uniform -out <log>` replays MovieLens episodes from the research export through the same planning code (`assistant.PlanClarify`) and policy draw. Each episode is a test-window user with a held-out liked title and the pool a collaborative model ranked before the cutoff. The simulated person states 0 to 2 of the target's facets up front, answers a question with the target's value, says either is fine 15% of the time, and picks a value the target does not have 20% of the time (`-wrong-answer`), and the reward is a hit in the 6 picks minus lambda per extra turn. Each logged line has the features, the eligible actions, the logging probabilities, the drawn action with its propensity, its outcome, and an `oracle` with every eligible action's outcome, which only exists in simulation and is there to check off-policy estimates. `-policy` takes `uniform`, `embedded`, or a weights file; the summary gives the policy's simulated value for each lambda. Similarity features are zero unless the export provides them, since there is no search query to compare against. The `testdata` episodes are synthetic.
 

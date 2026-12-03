@@ -97,7 +97,18 @@ func main() {
 	ratingsCache := omdb.NewCache(24*time.Hour, 15*time.Minute)
 
 	titleSearch := search.NewService(supabase, newQueryEmbedder())
-	recommendations := handlers.NewRecommendationPipeline(supabase, movieRanker, popularCache)
+	// Neighbour retrieval reads item_neighbors (migration 0018); off until the
+	// table is loaded.
+	var pipelineOpts []handlers.PipelineOption
+	switch source := os.Getenv("RECOMMEND_CF_SOURCE"); source {
+	case "", "off":
+	case "ease":
+		pipelineOpts = append(pipelineOpts, handlers.WithNeighborRetrieval(supabase))
+	default:
+		slog.Error("RECOMMEND_CF_SOURCE must be empty, off or ease", "value", source)
+		os.Exit(1)
+	}
+	recommendations := handlers.NewRecommendationPipeline(supabase, movieRanker, popularCache, pipelineOpts...)
 
 	// The assistant speaks the OpenAI chat API, so LLM_BASE_URL can point at
 	// Ollama locally or a hosted provider in production. Without it the

@@ -37,6 +37,7 @@ from cinematch_engine.contracts import (
     PICKS,
     TEXT,
     ChatModel,
+    Completion,
     Limits,
     Message,
     ModelSettings,
@@ -127,7 +128,8 @@ class RunMessage(BaseModel):
     label: ClassVar[str] = "run"
 
     type: Literal["run"]
-    run_id: str
+    # Required by the protocol, since it seeds the clarify policy's draw.
+    run_id: str = Field(min_length=1)
     system: str = Field(repr=False)
     tools: list[dict[str, Any]] = Field(min_length=1)
     terminal_tool: str = Field(min_length=1)
@@ -215,14 +217,24 @@ def go_error_result(message: str) -> str:
     return encoded.translate(_GO_STRING_ESCAPES)
 
 
-def tool_arguments(arguments: str) -> dict:
-    """Decode the model's arguments string to the object a tool_call carries.
-    Anything that is not a JSON object is sent as {}."""
+def argument_object(arguments: str) -> dict | None:
+    """Decode the model's arguments string as a JSON object, or return None
+    when it is not one. Blank arguments are the model calling with none,
+    which is {}. Ports argumentObject in backend/assistant/harness.go."""
+    if not arguments.strip():
+        return {}
     try:
         parsed = json.loads(arguments, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def tool_arguments(arguments: str) -> dict:
+    """Decode the model's arguments string to the object a tool_call carries.
+    Anything that is not a JSON object is sent as {}."""
+    parsed = argument_object(arguments)
+    return {} if parsed is None else parsed
 
 
 def terminal_item(arguments: str) -> str | None:
@@ -265,18 +277,49 @@ def conversation(run: RunMessage) -> list[dict]:
     return messages
 
 
+class ReplyRecorder:
+    """Wraps the turn's model to keep the latest reply's own text. The graph
+    decides on that text after clean_text cuts it for CineMatch's UI; the
+    runner gets it whole, as Go's noteModelText keeps it. Completion.text is
+    already trimmed as Go's harness trims it. A failed call keeps the last
+    reply's text, as Go notes text only from a reply."""
+
+    def __init__(self, model: ChatModel) -> None:
+        self._model = model
+        self.text = ""
+
+    async def complete(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        temperature: float,
+        max_tokens: int,
+    ) -> Completion:
+        completion = await self._model.complete(
+            messages, tools, temperature, max_tokens
+        )
+        self.text = completion.text
+        return completion
+
+
 class TurnTools:
     """The ToolExecutor for one turn. It answers the calls the protocol says
     a bridge answers itself and forwards the rest to the runner. The graph
     passes it unknown names too, because Go's execute counts them against the
-    run cap before it checks the name."""
+    run cap before it checks the name. replies supplies the text a terminal
+    call carries."""
 
     def __init__(
-        self, run: RunMessage, next_line: LineReader, write_line: LineWriter
+        self,
+        run: RunMessage,
+        replies: ReplyRecorder,
+        next_line: LineReader,
+        write_line: LineWriter,
     ) -> None:
         self._definitions = run.tools
         self._known = {definition["function"]["name"] for definition in run.tools}
         self._terminal = run.terminal_tool
+        self._replies = replies
         self._next_line = next_line
         self._write_line = write_line
         self._items: set[str] = set()
@@ -289,45 +332,55 @@ class TurnTools:
 
     async def call(self, name: str, arguments: str) -> ToolResult:
         """Answer one call in Go's order: once the terminal call has run,
-        every call gets runFinishedMessage. A terminal call is checked, then
-        forwarded. Any other call counts against the run cap, then an unknown
-        name is refused and a known one forwarded."""
+        every call gets runFinishedMessage. A terminal call needs object
+        arguments and a grounded item_id or an abstention, then goes to the
+        runner with the model's text. Any other call counts against the run
+        cap, then an unknown name is refused and a known one forwarded."""
         if self._finished:
             return ToolResult(RUN_FINISHED_RESULT, True)
-        parsed = tool_arguments(arguments)
         if name == self._terminal:
-            item_id = terminal_item(arguments)
-            if item_id is not None and item_id not in self._items:
-                refusal = UNGROUNDED_TERMINAL.format(item_id)
-                return ToolResult(go_error_result(refusal), True)
-            await self._forward(name, parsed)
-            self._finished = True
-            return ToolResult(PRESENTED_RESULT, False)
+            return await self._terminal_call(arguments)
         if self._run_calls >= LIMITS.max_tool_calls_per_run:
             return ToolResult(TOOL_CAP_RESULT, True)
         self._run_calls += 1
         if name not in self._known:
             return ToolResult(UNKNOWN_TOOL_RESULT, True)
-        reply = await self._forward(name, parsed)
+        reply = await self._forward(name, tool_arguments(arguments))
         self._items.update(item.id for item in reply.items if item.id)
         return ToolResult(reply.content, False)
 
     async def check_round(self) -> RoundReply:
         return RoundReply(end=False, grounded=bool(self._items))
 
-    async def _forward(self, name: str, arguments: dict) -> ToolResultMessage:
+    async def _terminal_call(self, arguments: str) -> ToolResult:
+        parsed = argument_object(arguments)
+        if parsed is None:
+            refusal = f"{self._terminal} arguments were not valid JSON"
+            return ToolResult(go_error_result(refusal), True)
+        item_id = terminal_item(arguments)
+        if item_id is not None and item_id not in self._items:
+            refusal = UNGROUNDED_TERMINAL.format(item_id)
+            return ToolResult(go_error_result(refusal), True)
+        await self._forward(self._terminal, parsed, self._replies.text)
+        self._finished = True
+        return ToolResult(PRESENTED_RESULT, False)
+
+    async def _forward(
+        self, name: str, arguments: dict, text: str | None = None
+    ) -> ToolResultMessage:
+        """Send one tool_call and return its tool_result. Only the terminal
+        call passes text."""
         self._sent += 1
         call_id = f"call_{self._sent}"
-        self._write_line(
-            encode_line(
-                {
-                    "type": "tool_call",
-                    "id": call_id,
-                    "name": name,
-                    "arguments": arguments,
-                }
-            )
-        )
+        request: dict[str, Any] = {
+            "type": "tool_call",
+            "id": call_id,
+            "name": name,
+            "arguments": arguments,
+        }
+        if text is not None:
+            request["text"] = text
+        self._write_line(encode_line(request))
         line = await self._next_line()
         if not line:
             raise InputClosed
@@ -386,13 +439,14 @@ class Bridge:
         """Run the turn line starts and return its done message. Raises
         InputClosed when the input closes before the turn ends."""
         meter = MeteredModel(self._model)
+        replies = ReplyRecorder(meter)
         run_id = ""
         try:
             run = parse_line(line, RunMessage)
             run_id = run.run_id
             graph = build_graph(
-                meter,
-                TurnTools(run, self._next_line, self._write_line),
+                replies,
+                TurnTools(run, replies, self._next_line, self._write_line),
                 terminal_tool=run.terminal_tool,
                 answer_unknown_tools=False,
             )
@@ -411,7 +465,7 @@ class Bridge:
             )
         if final["kind"] == ERROR:
             logger.warning("run %r: model call failed: %s", run_id, final["error_code"])
-        done = _done_for(final, meter)
+        done = _done_for(final, meter, replies.text)
         logger.info(
             "run %r: %s after %d model calls", run_id, done["kind"], meter.calls
         )
@@ -425,12 +479,14 @@ class Bridge:
         return line
 
 
-def _done_for(final: EngineState, meter: MeteredModel) -> dict:
+def _done_for(final: EngineState, meter: MeteredModel, reply_text: str) -> dict:
     kind = final["kind"]
     if kind == PICKS:
         return done_message(DONE_TERMINAL, meter)
+    # The graph ended on the cleaned text, but the runner gets the final
+    # reply as written, as Go's finishText sends it.
     if kind == TEXT and final["text"]:
-        return done_message(DONE_TEXT, meter, final["text"])
+        return done_message(DONE_TEXT, meter, reply_text)
     # TurnTools never raises ToolsUnauthorized, so ERROR is a failed model
     # call, which the Go loop also ends by giving up.
     if kind in (TEXT, GAVE_UP, ERROR):

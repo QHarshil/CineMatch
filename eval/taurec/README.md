@@ -161,3 +161,153 @@ and policy checks see exactly the calls the loop made.
   shadow mode and when it chose to recommend.
 - An `error` carries a short `error` string. The runner then stops the bridge
   and starts a new one for the next trial.
+
+## Running
+
+### Setup
+
+```sh
+cd eval/taurec
+./setup.sh
+```
+
+`setup.sh` clones τ-Rec at `d3344e6` into `vendor/` (gitignored), checks the
+hash, and builds `.venv` on Python 3.13 with uv. τ-Rec's `uv.lock` constrains
+its dependencies, and `requirements.txt` pins litellm 1.83.0 (the version in
+that lock), pytest 9.0.3 and black 26.10.1. The go arms also need Go, and the
+`langgraph` arm needs `langgraph-engine/.venv` (see
+[`langgraph-engine/README.md`](../../langgraph-engine/README.md)).
+
+### Ollama
+
+Run two servers so both models stay loaded. With one server, loading
+`gemma3:12b` evicts `qwen3:8b` every turn, because Ollama's scheduler
+over-predicts gemma3 at 9.6 to 12.4 GB.
+
+```sh
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_CONTEXT_LENGTH=16384 \
+  OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_KEEP_ALIVE=30m \
+  ollama serve    # agent
+OLLAMA_HOST=127.0.0.1:11435 OLLAMA_CONTEXT_LENGTH=8192 \
+  OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_KEEP_ALIVE=30m \
+  ollama serve    # simulator
+ollama pull qwen3:8b
+ollama pull gemma3:12b
+```
+
+Both servers read the same model store, so each model is pulled once.
+
+The context lengths come from these prompt sizes, counted by each model's
+own tokenizer with prefill-only calls:
+
+| Prompt part | Tokens |
+|-------------|--------|
+| qwen3: τ-Rec's system prompt and six tool definitions | 1,295 |
+| qwen3: the largest `search_catalog` result (20 hits) | 2,665 |
+| gemma3: the largest simulator system prompt | 503 |
+
+- A bridge sends the last 8 text turns and this turn's tool results, and
+  forwards at most 8 calls per agent turn. 16384 fits a turn with about four
+  full-size searches. The 8-call worst case is about 24,000 tokens.
+- The stock agent keeps every tool result of the trial in its history, so it
+  passes 16384 after about five full-size searches in one trial.
+- The simulator sees text only: its prompt and at most 20 exchanges, well
+  under 8192.
+
+Ollama cuts a prompt that is over the context length to fit and does not
+fail the call, so a run will not report it. If memory allows, 32768 on the
+agent server covers the 8-call worst case.
+
+### Runs
+
+Smoke run, 3 tasks and 1 trial:
+
+```sh
+.venv/bin/python run_cinematch.py --arm go --tasks 3 --trials 1
+```
+
+Full run, 60 tasks and 4 trials per arm:
+
+```sh
+for arm in stock go go-policy go-ask langgraph; do
+  .venv/bin/python run_cinematch.py --arm "$arm" --tasks all --trials 4
+done
+```
+
+| Flag | Default |
+|------|---------|
+| `--arm` | required: `stock`, `go`, `go-policy`, `go-ask` or `langgraph` |
+| `--tasks` | `all`; or a count from the first task; or ids such as `task_001,task_007` |
+| `--trials` | `4` per task |
+| `--out` | `results/<arm>-<time>` |
+| `--agent-base-url` | `http://127.0.0.1:11434`. The bridges get it with `/v1` as `--base-url`. |
+| `--simulator-base-url` | `http://127.0.0.1:11435` |
+| `--policy` | the clarify weights file for `go-policy` or `go-ask` |
+| `--bridge-command`, `--bridge-cwd` | replace the arm's bridge command line, split as a shell would |
+| `--read-timeout` | `600` seconds to wait for each bridge message |
+| `--no-preflight` | skip the check that each server lists its model |
+
+Both URLs must be http on loopback with a port. The default bridge commands:
+
+| Arm | Command | Directory |
+|-----|---------|-----------|
+| `go` | `go run ./cmd/taurec-bridge --clarify off` | `backend/` |
+| `go-policy` | `go run ./cmd/taurec-bridge --clarify on` | `backend/` |
+| `go-ask` | `go run ./cmd/taurec-bridge --clarify on --policy eval/taurec/policies/ask-when-eligible.json` | `backend/` |
+| `langgraph` | `langgraph-engine/.venv/bin/python -m cinematch_engine.harness` | `langgraph-engine/` |
+
+Paths are passed absolute, and each command ends with `--base-url`.
+
+The stock arm is τ-Rec's `LiteLLMAgent` on `ollama_chat/qwen3:8b` with
+`reasoning_effort="none"`. litellm 1.83.0 maps any value other than `low`,
+`medium` or `high` to `think: false` for `ollama_chat`
+(`OllamaChatConfig.map_openai_params`) and sends it at the top level of
+`/api/chat`. `UserSimulator.respond` hard-codes temperature 1.0, so the
+runner's subclass copies it with temperature 0 and the simulator's own
+`api_base`.
+
+Before litellm or τ-Rec loads, the runner drops every environment variable
+whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It
+sets `LITELLM_LOCAL_MODEL_COST_MAP=True`, so importing litellm fetches
+nothing, and `LITELLM_MODE=PRODUCTION`, because in its default mode that
+import loads the repository's `.env` and puts the keys back. It never imports
+`tau_rec.cli`, which loads `.env` too. The bridges inherit the scrubbed
+environment.
+
+### Results
+
+Each run writes to its `--out` directory:
+
+- `manifest.json`: arm, models, URLs, bridge command, the clarify weights'
+  hash, τ-Rec's data hashes and both commits. It is written before the first
+  trial.
+- `trials.jsonl`: one line per trial with its reward, constraint and policy
+  results, stop reason, tool calls, recommendation, agent and simulator
+  usage, clarify decisions, the bridge's turns and latency.
+- `traces/<task>_trial<n>.json`: τ-Rec's full trace and its evaluation.
+- `bridge.log`: the bridge's stderr.
+- `summary.json`: pass^1, pass^2 and pass^4 with 95% BCa intervals over
+  tasks, from τ-Rec's `pass_at_k`, `aggregate_pass_k` and `bootstrap_ci`, plus
+  the failed trials and usage totals. pass^k is null when fewer than k trials
+  ran per task.
+
+Trials run trial-major, every task's trial 0 before any trial 1, so a run cut
+short still covers every task for pass^1. A trial fails on an `error` done, a
+bridge crash, a bad line, a read timeout or a model call that raises. It
+scores 0, counts as a trial in pass^k, and is listed under `failed_trials`.
+τ-Rec's own CLI drops such trials instead. The runner then stops the bridge
+and starts a new one for the next trial.
+
+## Tests
+
+```sh
+.venv/bin/python -m pytest tests
+```
+
+The tests need neither network nor Ollama. `tests/fake_bridge.py` is a
+scripted bridge keyed by `run_id`, so a script survives a restart, and
+`tests/fakes.py` has a toolkit with canned results and a scripted user. The
+stock-arm test runs against two loopback HTTP servers that answer as Ollama's
+`/api/chat` does. It checks that each model reaches its own server at
+temperature 0 and that the agent's request has `think: false`. The import
+test runs the runner in a subprocess with fake keys in its environment.

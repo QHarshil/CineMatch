@@ -756,3 +756,21 @@ begin
   if got is distinct from 'Title 2101' then raise exception 'history cap: got %', got; end if;
 end $$;
 reset role;
+
+-- Supabase loads pg-safeupdate for API requests, which rejects a DELETE or
+-- UPDATE with no WHERE clause, including one inside a function. This Postgres
+-- does not load it, so check the function bodies instead.
+do $$
+declare
+  unsafe text;
+begin
+  select string_agg(p.proname, ', ' order by p.proname) into unsafe
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and (p.prosrc ~* '\mdelete\s+from\s+[[:alnum:]_.]+(\s+(as\s+)?[[:alnum:]_]+)?\s*(;|\mreturning\M|$)'
+      or p.prosrc ~* '\mupdate\s+[[:alnum:]_.]+(\s+(as\s+)?[[:alnum:]_]+)?\s+set\s+((?!\mwhere\M)[^;])*;');
+  if unsafe is not null then
+    raise exception 'DELETE or UPDATE with no WHERE clause, which Supabase rejects, in: %', unsafe;
+  end if;
+end $$;

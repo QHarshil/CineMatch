@@ -159,9 +159,8 @@ export async function nearestTitles(
   return { seedTitle: (seed.data as { title: string } | null)?.title ?? null, neighbors };
 }
 
-/** Full rows for the nearest titles, most similar first, for movie cards. */
-export async function similarMovies(db: SupabaseClient, seedId: string, count: number): Promise<Movie[]> {
-  const ranked = await similarTitles(db, seedId, count);
+/** Full rows for titles an RPC ranked, in its order, for movie cards. */
+async function moviesInOrder(db: SupabaseClient, ranked: { id: string }[]): Promise<Movie[]> {
   if (ranked.length === 0) return [];
   const byId = new Map(
     (
@@ -177,6 +176,21 @@ export async function similarMovies(db: SupabaseClient, seedId: string, count: n
     ).map((movie) => [movie.id, movie]),
   );
   return ranked.flatMap((title) => byId.get(title.id) ?? []);
+}
+
+/** Full rows for the nearest titles, most similar first, for movie cards. */
+export async function similarMovies(db: SupabaseClient, seedId: string, count: number): Promise<Movie[]> {
+  return moviesInOrder(db, await similarTitles(db, seedId, count));
+}
+
+/**
+ * The titles people who liked this one also liked: its strongest EASE
+ * neighbours, fit on MovieLens 32M ratings, from the fans_also_liked RPC
+ * (migration 0018). Titles MovieLens has no ratings for have none.
+ */
+export async function fansAlsoLiked(db: SupabaseClient, seedId: string, count: number): Promise<Movie[]> {
+  const ranked = await rows<{ id: string }>(db.rpc("fans_also_liked", { seed_id: seedId, match_count: count }));
+  return moviesInOrder(db, ranked);
 }
 
 /**

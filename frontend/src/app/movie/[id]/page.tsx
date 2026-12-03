@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import Image from "next/image";
 import { readCatalog } from "@/lib/supabase-public";
-import { allTitleIds, movieById, similarMovies } from "@/lib/catalog";
+import { allTitleIds, fansAlsoLiked, movieById, similarMovies } from "@/lib/catalog";
 import { InteractionButtons } from "./interaction-buttons";
 import { ScrollRow } from "@/components/scroll-row";
 import { MovieRatings } from "@/components/movie-ratings";
@@ -18,10 +19,10 @@ export async function generateStaticParams(): Promise<{ id: string }[]> {
   return ids.map((id) => ({ id }));
 }
 
-// A missing row of similar titles still leaves a useful page.
-async function fetchSimilarMovies(movie: Movie): Promise<Movie[]> {
+// A missing row of related titles still leaves a useful page.
+async function fetchRow(read: (db: SupabaseClient) => Promise<Movie[]>): Promise<Movie[]> {
   try {
-    return await readCatalog((db) => similarMovies(db, movie.id, 15), []);
+    return await readCatalog(read, []);
   } catch {
     return [];
   }
@@ -44,7 +45,10 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
 
   const backdropUrl = movie.backdrop_path ? tmdbImage(movie.backdrop_path) : null;
 
-  const neighbors = await fetchSimilarMovies(movie);
+  const [neighbors, fans] = await Promise.all([
+    fetchRow((db) => similarMovies(db, movie.id, 15)),
+    fetchRow((db) => fansAlsoLiked(db, movie.id, 15)),
+  ]);
 
   return (
     <div className="-mt-16">
@@ -141,6 +145,16 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
       {neighbors.length > 0 && (
         <div className="mx-auto max-w-7xl px-4 py-10 lg:px-8">
           <ScrollRow title="Similar Titles" movies={neighbors} />
+        </div>
+      )}
+
+      {fans.length > 0 && (
+        <div className="mx-auto max-w-7xl px-4 pb-10 lg:px-8">
+          <ScrollRow title="Fans Also Liked" movies={fans} />
+          <p className="mt-3 text-xs text-muted-foreground">
+            From MovieLens 32M ratings by GroupLens Research at the University of Minnesota, used for non-commercial
+            purposes. CineMatch is not endorsed by the University of Minnesota or GroupLens.
+          </p>
         </div>
       )}
     </div>

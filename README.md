@@ -119,7 +119,12 @@ Before starting the frontend, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SU
 | [`ranker/`](ranker/README.md) | FastAPI ranking service with LightGBM LambdaMART |
 | [`eval/`](eval/README.md) | Ranker eval (Python) and retrieval and agent evals (`eval/ai`, TypeScript) |
 | [`scripts/`](scripts/README.md) | TMDB seeder (Go) and detail backfill (TypeScript) |
+| [`research/`](research/README.md) | MovieLens 32M offline track: EASE, SASRec, the clarify policy trainer, and the neighbour export |
 | `migrations/` | Supabase SQL |
 | `deploy/` | Cloud Run deploy scripts and a billing kill switch |
 
 CI runs on pushes to main and on pull requests: gofmt, Go vet and race tests, black and pytest, Prettier, ESLint, tsc, Vitest, and a production build.
+
+## MovieLens
+
+The "Fans also liked" row on title pages and the optional neighbour retrieval in `/recommend` use EASE weights fit on the MovieLens 32M dataset (F. Maxwell Harper and Joseph A. Konstan. 2015. The MovieLens Datasets: History and Context. ACM TiiS 5, 4, Article 19) from GroupLens Research at the University of Minnesota. MovieLens allows non-commercial use only, so CineMatch stays non-commercial while it serves them. CineMatch is not endorsed by the University of Minnesota or GroupLens. See [research/NOTICE-MovieLens.md](research/NOTICE-MovieLens.md).

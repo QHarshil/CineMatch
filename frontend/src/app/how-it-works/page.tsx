@@ -132,6 +132,12 @@ export default async function HowItWorksPage() {
                 with the highest cosine similarity to the user&apos;s embedding. Titles the user already rated are
                 excluded.
               </p>
+              <p className="leading-relaxed text-muted-foreground">
+                Title pages also show a &ldquo;Fans also liked&rdquo; row from EASE, an item-to-item model fit on
+                MovieLens 32M ratings from before 2023. Each title keeps the 20 titles its fans liked most often.
+                MovieLens is from GroupLens Research at the University of Minnesota and is used here for non-commercial
+                purposes; CineMatch is not endorsed by either.
+              </p>
             </div>
             <div className="space-y-4">
               <div className="border border-border bg-wash p-5">

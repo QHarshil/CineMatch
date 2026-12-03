@@ -7,27 +7,43 @@ import type { Movie } from "@/types/movie";
 import MovieDetailPage, { dynamicParams, generateStaticParams, revalidate } from "./page";
 
 /**
- * Answers single-row reads with `catalog.title`, and each list read or RPC
- * with the next of `catalog.pages`, then empty lists.
+ * Answers single-row reads with `catalog.title`, each table list read with
+ * the next of `catalog.pages` (then empty lists), and each RPC with
+ * `catalog.rpcs[name]`, or an error for a name in `catalog.failingRpcs`.
  */
 function catalogStub() {
-  const builder: object = new Proxy(
-    {},
-    {
-      get(_target, prop) {
-        if (prop === "then") {
-          return (resolve: (value: unknown) => unknown) =>
-            Promise.resolve({ data: catalog.pages.shift() ?? [], error: null }).then(resolve);
-        }
-        if (prop === "maybeSingle") return async () => ({ data: catalog.title, error: null });
-        return () => builder;
+  const answering = (result: () => { data: unknown; error: { message: string } | null }) => {
+    const builder: object = new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          if (prop === "then") {
+            return (resolve: (value: unknown) => unknown) => Promise.resolve(result()).then(resolve);
+          }
+          if (prop === "maybeSingle") return async () => ({ data: catalog.title, error: null });
+          return () => builder;
+        },
       },
-    },
-  );
-  return { from: () => builder, rpc: () => builder };
+    );
+    return builder;
+  };
+  return {
+    from: () => answering(() => ({ data: catalog.pages.shift() ?? [], error: null })),
+    rpc: (name: string) =>
+      answering(() =>
+        catalog.failingRpcs.includes(name)
+          ? { data: null, error: { message: `${name} does not exist` } }
+          : { data: catalog.rpcs[name] ?? [], error: null },
+      ),
+  };
 }
 
-const catalog = vi.hoisted(() => ({ title: null as Movie | null, pages: [] as unknown[][] }));
+const catalog = vi.hoisted(() => ({
+  title: null as Movie | null,
+  pages: [] as unknown[][],
+  rpcs: {} as Record<string, unknown[]>,
+  failingRpcs: [] as string[],
+}));
 
 vi.mock("@/lib/supabase-public", () => ({
   readCatalog: (read: (db: unknown) => Promise<unknown>) => read(catalogStub()),
@@ -70,6 +86,32 @@ describe("MovieDetailPage", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Arrival");
     expect(screen.getByText(arrival.overview)).toBeInTheDocument();
     expect(screen.getByText("Science Fiction")).toBeInTheDocument();
+  });
+
+  it("shows what fans also liked with the MovieLens notice", async () => {
+    catalog.title = arrival;
+    catalog.rpcs = { fans_also_liked: [{ id: darkSeries.id }] };
+    catalog.failingRpcs = [];
+    catalog.pages = [[darkSeries]];
+    renderPage(await MovieDetailPage({ params: Promise.resolve({ id: arrival.id }) }));
+
+    expect(screen.getByRole("heading", { level: 3, name: "Fans Also Liked" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Similar Titles" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(darkSeries.title).length).toBeGreaterThan(0);
+    expect(screen.getByText(/From MovieLens 32M ratings by GroupLens Research/)).toBeInTheDocument();
+  });
+
+  it("still renders the page when the fans-also-liked read fails", async () => {
+    catalog.title = arrival;
+    catalog.rpcs = { similar_titles: [{ id: darkSeries.id }] };
+    catalog.failingRpcs = ["fans_also_liked"];
+    catalog.pages = [[darkSeries]];
+    renderPage(await MovieDetailPage({ params: Promise.resolve({ id: arrival.id }) }));
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Arrival");
+    expect(screen.getByRole("heading", { level: 3, name: "Similar Titles" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Fans Also Liked" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/MovieLens/)).not.toBeInTheDocument();
   });
 
   it("returns the not-found page for an ID the catalog lacks", async () => {

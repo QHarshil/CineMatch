@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MOVIE_FIELDS, becauseYouLiked, browseTitles, catalogGenres, nearestTitles, similarMovies } from "./catalog";
+import {
+  MOVIE_FIELDS,
+  becauseYouLiked,
+  browseTitles,
+  catalogGenres,
+  fansAlsoLiked,
+  nearestTitles,
+  similarMovies,
+} from "./catalog";
 import { arrival } from "@/test/fixtures";
 import type { Movie } from "@/types/movie";
 
@@ -99,6 +107,22 @@ describe("catalog", () => {
     expect((await similarMovies(db, "seed", 2)).map((m) => m.id)).toEqual(["b", "a"]);
     expect(has(queries[1].calls, "in", "id", ["b", "a"])).toBe(true);
     expect(has(queries[1].calls, "select", MOVIE_FIELDS)).toBe(true);
+  });
+
+  it("returns full rows for fans-also-liked titles in neighbour order", async () => {
+    const { db, queries } = fakeClient((table) =>
+      table === "movies" ? [movie("a", ["Drama"]), movie("b", ["Drama"])] : [{ id: "b" }, { id: "a" }],
+    );
+    expect((await fansAlsoLiked(db, "seed", 15)).map((m) => m.id)).toEqual(["b", "a"]);
+    expect(has(queries[0].calls, "args", { seed_id: "seed", match_count: 15 })).toBe(true);
+    expect(queries[0].table).toBe("rpc:fans_also_liked");
+    expect(has(queries[1].calls, "in", "id", ["b", "a"])).toBe(true);
+  });
+
+  it("skips the movie read when a title has no neighbours", async () => {
+    const { db, queries } = fakeClient(() => []);
+    expect(await fansAlsoLiked(db, "seed", 15)).toEqual([]);
+    expect(queries.map((q) => q.table)).toEqual(["rpc:fans_also_liked"]);
   });
 
   it("shows each title once across because-you-liked rows", async () => {

@@ -1,6 +1,6 @@
 import pytest
 
-from cinematch_engine.rules import is_question_or_decline, normalized_words
+from cinematch_engine.rules import clean_text, is_question_or_decline, normalized_words
 
 # maxUngroundedReply in backend/assistant/agent.go.
 MAX_UNGROUNDED_REPLY = 280
@@ -94,3 +94,60 @@ def test_decline_at_the_limit():
 def test_max_chars_comes_from_the_request():
     assert is_question_or_decline("Film or series?", 15) is True
     assert is_question_or_decline("Film or series?", 14) is False
+
+
+@pytest.mark.parametrize(
+    "text, limit, want",
+    [
+        # TestCleanText in backend/assistant/tools_test.go.
+        (
+            "like **Parasite** and *Mother*, or M*A*S*H",
+            100,
+            "like Parasite and Mother, or M*A*S*H",
+        ),
+        ("  two\nlines\x00 here  ", 100, "two lines here"),
+        ("a" * 50, 10, "aaaaaaaaa…"),
+        # The rest are what Go's cleanText returns for the same input.
+        ("**Parasite**\n\n*Mother*\t(2009)", 100, "Parasite Mother (2009)"),
+        ("__Oldboy__ and _Mother_", 100, "Oldboy and _Mother_"),
+        ("***Heat***", 100, "Heat"),
+        ("***", 100, "*"),
+        ("**a**b**", 100, "ab"),
+        ("*a**b*", 100, "ab"),
+        # Replacer runs once, so the __ it leaves behind stays.
+        ("*__**__*", 100, "**"),
+        # Italic markers go only on word boundaries, judged on ASCII bytes.
+        ("x*y*z", 100, "x*y*z"),
+        ("*Heat*s", 100, "*Heat*s"),
+        ("a*b* c", 100, "a*b* c"),
+        ("_*x*_", 100, "_*x*_"),
+        ("(*Heat*)", 100, "(Heat)"),
+        ("*_x_*", 100, "_x_"),
+        ("é*Heat*", 100, "éHeat"),
+        ("*Heat*é", 100, "Heaté"),
+        ("*a* *b*", 100, "a b"),
+        ("*multi\nline*", 100, "multi line"),
+        ("* not italic *", 100, "* not italic *"),
+        # RE2's \S matches \v and NBSP, which Python's \S does not.
+        ("*\vHeat\v*", 100, "Heat"),
+        ("*\u00a0Heat*", 100, "Heat"),
+        # Control runes are dropped, except tab and newline, which become
+        # spaces.
+        ("line\r\nbreak", 100, "line break"),
+        ("del\x7fete", 100, "delete"),
+        ("\x1cfile\x1dsep", 100, "filesep"),
+        # Fields splits on unicode.IsSpace and nothing else.
+        ("a\u2003b\u3000c\u0085d", 100, "a b c d"),
+        ("\u3000 hi \u00a0", 100, "hi"),
+        ("zero\u200bwidth", 100, "zero\u200bwidth"),
+        ("a\u180eb", 100, "a\u180eb"),
+        # The cut counts runes and trims the space it lands on.
+        ("abcdef", 6, "abcdef"),
+        ("aaaa bbbb", 6, "aaaa…"),
+        ("🎬" * 5, 4, "🎬🎬🎬…"),
+        ("", 10, ""),
+        ("**", 100, ""),
+    ],
+)
+def test_clean_text_matches_go(text, limit, want):
+    assert clean_text(text, limit) == want

@@ -202,8 +202,8 @@ Run two servers so both models stay loaded. With one server, loading
 over-predicts gemma3 at 9.6 to 12.4 GB.
 
 ```sh
-OLLAMA_HOST=127.0.0.1:11434 OLLAMA_CONTEXT_LENGTH=16384 \
-  OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_KEEP_ALIVE=30m \
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_CONTEXT_LENGTH=32768 \
+  OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_KEEP_ALIVE=60m \
   ollama serve    # agent
 OLLAMA_HOST=127.0.0.1:11435 OLLAMA_CONTEXT_LENGTH=8192 \
   OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 OLLAMA_KEEP_ALIVE=30m \
@@ -212,7 +212,9 @@ ollama pull qwen3:8b
 ollama pull gemma3:12b
 ```
 
-Both servers read the same model store, so each model is pulled once.
+Both servers read the same model store, so each model is pulled once. On a
+24 GB Mac the two loaded models take about 15.5 GB (`qwen3:8b` 7.7 GB at
+32768, `gemma3:12b` 7.8 GB at 8192), leaving 8 to 14% of memory free.
 
 The context lengths come from these prompt sizes, counted by each model's
 own tokenizer with prefill-only calls:
@@ -224,8 +226,8 @@ own tokenizer with prefill-only calls:
 | gemma3: the largest simulator system prompt | 503 |
 
 - A bridge sends the last 8 text turns and this turn's tool results, and
-  each model call in a turn resends the turn's earlier results. 16384 fits
-  about four full-size searches in one prompt; availability and metadata
+  each model call in a turn resends the turn's earlier results. 32768 fits
+  about eleven full-size searches in one prompt; availability and metadata
   results are under 300 tokens each.
 - Under the production caps (`go-prod`: 8 calls and 24,000 tokens a turn) a
   prompt stays under about 24,000 tokens. Under the benchmark caps (24 calls
@@ -233,13 +235,14 @@ own tokenizer with prefill-only calls:
   full-size search per model call runs out of tokens after about eight, with
   a last prompt near 21,000.
 - The stock agent keeps every tool result of the trial in its history, so it
-  passes 16384 after about five full-size searches in one trial.
+  passes 32768 after about eleven full-size searches in one trial.
 - The simulator sees text only: its prompt and at most 20 exchanges, well
   under 8192.
 
 Ollama cuts a prompt that is over the context length to fit and does not
-fail the call, so a run will not report it. If memory allows, 32768 on the
-agent server covers both cap sets.
+fail the call, so a run will not report it. Ollama 0.34 logs
+`n_tokens = N, truncated = M` for every request, so check the server log for
+a nonzero `truncated` after each run.
 
 ### Runs
 

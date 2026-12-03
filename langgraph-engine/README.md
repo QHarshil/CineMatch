@@ -147,7 +147,7 @@ For traces, start the collector from the repo root with `docker compose -f deplo
 
 ## Harness bridge
 
-`python -m cinematch_engine.harness` is the `langgraph` arm of the τ-Rec runs in `eval/taurec/`. It runs this graph over stdin and stdout as "Bridge protocol" in [`eval/taurec/README.md`](../eval/taurec/README.md) specifies, and needs neither the Go API nor its tool server. Calls the loop allows go to the runner; the bridge answers the rest itself with the same messages as `backend/cmd/taurec-bridge`. The caps, history length and nudge timing are the Go loop's, with the run's prompt, tools, terminal tool and nudge texts. There is no clarify policy, so `policy` is always null.
+`python -m cinematch_engine.harness` is the `langgraph` arm of the τ-Rec runs in `eval/taurec/`. It runs this graph over stdin and stdout as "Bridge protocol" in [`eval/taurec/README.md`](../eval/taurec/README.md) specifies, and needs neither the Go API nor its tool server. Calls the loop allows go to the runner; the bridge answers the rest itself with the same messages as `backend/cmd/taurec-bridge`. The caps, history length and nudge timing are the Go loop's, with the run's prompt, tools, terminal tool and nudge texts. A run's `limits` may replace the model call, run tool call and token caps for that turn. There is no clarify policy, so `policy` is always null.
 
 ```sh
 .venv/bin/python -m cinematch_engine.harness --model qwen3:8b

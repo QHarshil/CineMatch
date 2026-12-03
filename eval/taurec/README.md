@@ -337,6 +337,23 @@ scores 0, counts as a trial in pass^k, and is listed under `failed_trials`.
 τ-Rec's own CLI drops such trials instead. The runner then stops the bridge
 and starts a new one for the next trial.
 
+### Report
+
+```sh
+.venv/bin/python report.py results/full-20261203 --baseline go --json report.json
+```
+
+`report.py` reads every run directory under the path and prints markdown:
+pass^k per arm, cost per trial, why trials fail (constraint score below 1,
+policy violations by type, or errors), bridge turn kinds, clarify decisions
+and the facets asked. It also prints each arm's per-task pass^1 minus the
+baseline's, with τ-Rec's `bootstrap_ci` over those differences, and the trial
+0 parity of `go` and `langgraph` (`--parity` picks two other arms): the
+first event where the traces differ and which side produced it. A run with
+no `summary.json` is scored on the trial indexes every task finished, so a
+report can run while the benchmark is still going. `--json` writes the same
+numbers.
+
 ## Tests
 
 ```sh
@@ -349,4 +366,5 @@ scripted bridge keyed by `run_id`, so a script survives a restart, and
 stock-arm test runs against two loopback HTTP servers that answer as Ollama's
 `/api/chat` does. It checks that each model reaches its own server, the agent
 at temperature 0 with `think: false` and the simulator at 1.0 with its seed. The import
-test runs the runner in a subprocess with fake keys in its environment.
+test runs the runner in a subprocess with fake keys in its environment. The
+report tests write small results directories of their own.

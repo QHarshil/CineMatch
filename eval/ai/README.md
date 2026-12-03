@@ -63,6 +63,13 @@ A request error always counts as a failure. The summary adds pick-level
 constraint satisfaction, ungrounded picks caught, fallbacks, mean tool calls,
 p50 and p95 latency, and tokens per run.
 
+`reasons.ts` also checks every pick's reason against the title's catalog
+metadata. A reason that gets the year or decade, runtime, media type, original
+language, or a genre wrong fails the case, and the summary adds
+`reason_contradictions` and `picks_with_sound_reasons`. The check skips negated
+phrases, other titles and settings, so it misses some errors but rarely raises
+a false alarm.
+
 ## Results (September 28, 2026, with text-embedding-3-small)
 
 | Retrieval | Title MRR@10 | Description P@10 |

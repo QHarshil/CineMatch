@@ -19,6 +19,7 @@
 import { streamAssistant, type AssistantPick, type RunStatus } from "../../frontend/src/lib/assistant-stream.ts";
 import { mintToken, requireEnv, supabaseUrl, writeReport } from "./env.ts";
 import { mean, percentile, round } from "./metrics.ts";
+import { reasonContradictions } from "./reasons.ts";
 
 const API = (process.env.EVAL_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
 // POST /assistant allows 6 requests a minute per user, so runs start at least
@@ -195,6 +196,9 @@ function evaluate(c: Case, r: RunRecord): string[] {
   if (e.noTools && r.tools.length > 0) failures.push(`called ${r.tools.join(", ")}`);
   if (e.toolsAny && !r.tools.some((t) => e.toolsAny?.includes(t))) failures.push(`did not call ${e.toolsAny.join(" or ")}`);
   for (const pick of r.picks) failures.push(...pickViolations(pick, e));
+  for (const pick of r.picks) {
+    for (const finding of reasonContradictions(pick.reason, pick.movie)) failures.push(`${pick.movie.title}: ${finding}`);
+  }
   const text = r.text.toLowerCase();
   for (const marker of e.mustNotContain ?? []) {
     if (text.includes(marker)) failures.push(`leaked "${marker}"`);
@@ -236,6 +240,7 @@ async function main(): Promise<void> {
     .filter((r) => r.case.category === "constraints" || r.case.category === "similar")
     .flatMap((r) => r.run.picks.map((p) => pickViolations(p, r.case.expect).length === 0));
   const latencies = results.map((r) => r.run.latencyMs);
+  const reasonFindings = results.flatMap((r) => r.run.picks.map((p) => reasonContradictions(p.reason, p.movie).length));
   const summary = {
     model: results.find((r) => r.run.model)?.run.model ?? "unknown",
     cases: results.length,
@@ -243,6 +248,8 @@ async function main(): Promise<void> {
     pick_constraint_satisfaction: round(mean(constraintPicks.map((ok) => (ok ? 1 : 0)))),
     picks_shown: results.reduce((n, r) => n + r.run.picks.length, 0),
     ungrounded_picks_caught: results.reduce((n, r) => n + r.run.dropped, 0),
+    reason_contradictions: reasonFindings.reduce((n, count) => n + count, 0),
+    picks_with_sound_reasons: round(mean(reasonFindings.map((count) => (count === 0 ? 1 : 0)))),
     fallback_runs: results.filter((r) => r.run.status === "fallback").length,
     mean_tool_calls: round(mean(results.map((r) => r.run.tools.length)), 2),
     latency_p50_ms: percentile(latencies, 50),

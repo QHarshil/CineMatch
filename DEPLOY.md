@@ -151,6 +151,10 @@ current release three steps depend on each other:
 - `0017` adds the assistant's preference tables and
   `purge_expired_session_facets`, which the maintenance workflow calls. Apply
   it before the backend that reads preferences; the live backend ignores it.
+- `0020` adds `title_similarities` and its refresh. Fill it with
+  `go run . --refresh-similar` in `scripts/` before applying `0021`, which
+  points `similar_titles` at the table. A title page built in between gets an
+  empty Similar Titles row.
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
 
@@ -258,9 +262,11 @@ browser is allowed to call the Worker once this is set and rebuilt.
 
 ## Catalog refresh
 
-`refresh-catalog.yml` adds new releases on the 1st of each month.
-`/movie/[id]` pages are built at deploy time, so a new title's page is a 404
-until the next production build. The workflow's last step requests that build
+`refresh-catalog.yml` adds new releases on the 1st of each month, and the
+seeder then recomputes every title's stored similar titles.
+`/movie/[id]` pages are built at deploy time and never regenerated, so a new
+title's page is a 404, and changed ratings and similar titles stay as they
+were, until the next production build. The workflow's last step requests that build
 through a Vercel deploy hook stored as the `VERCEL_DEPLOY_HOOK` repo secret.
 Deploy hooks need the Vercel project connected to its Git repository. Without
 the secret the step only warns, and a manual `vercel --prod` from the repo root

@@ -1,7 +1,8 @@
 name: Refresh catalog
 
-# Monthly: seed new English and Korean releases (upserts, so no duplicates)
-# and backfill their details, then rebuild the site. Guest cleanup runs in
+# Monthly: seed new English and Korean releases (upserts, so no duplicates),
+# recompute each title's stored similar titles, and backfill their details,
+# then rebuild the site. Guest cleanup runs in
 # maintenance.yml. Needs the repo secrets TMDB_READ_ACCESS_TOKEN,
 # GEMINI_API_KEY, SUPABASE_URL, and SUPABASE_SECRET_KEY. The Gemini key comes
 # from a project with no billing account, so a run past the free quota saves

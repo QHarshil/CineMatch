@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import Image from "next/image";
 import { readCatalog } from "@/lib/supabase-public";
 import { allTitleIds, fansAlsoLiked, movieById, similarMovies } from "@/lib/catalog";
@@ -7,25 +6,17 @@ import { InteractionButtons } from "./interaction-buttons";
 import { ScrollRow } from "@/components/scroll-row";
 import { MovieRatings } from "@/components/movie-ratings";
 import { tmdbImage } from "@/lib/tmdb-image";
-import type { Movie } from "@/types/movie";
 
-// Every title is prerendered, and an unknown ID gets the static 404 without
-// running a function. Titles added later appear after the next deploy.
+// Every title is prerendered at build and never regenerated, and an unknown ID
+// gets the static 404 without running a function. Titles added later, and
+// rating or popularity changes, appear after the next deploy. Regenerating on
+// visits ran the database's vector index on every crawl.
 export const dynamicParams = false;
-export const revalidate = 86400;
+export const revalidate = false;
 
 export async function generateStaticParams(): Promise<{ id: string }[]> {
   const ids = await readCatalog(allTitleIds, []);
   return ids.map((id) => ({ id }));
-}
-
-// A missing row of related titles still leaves a useful page.
-async function fetchRow(read: (db: SupabaseClient) => Promise<Movie[]>): Promise<Movie[]> {
-  try {
-    return await readCatalog(read, []);
-  } catch {
-    return [];
-  }
 }
 
 function formatRuntime(minutes: number): string {
@@ -45,9 +36,11 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
 
   const backdropUrl = movie.backdrop_path ? tmdbImage(movie.backdrop_path) : null;
 
+  // A failed read fails this page's build, which Next.js retries. Caught, it
+  // would leave the row empty until the next deploy.
   const [neighbors, fans] = await Promise.all([
-    fetchRow((db) => similarMovies(db, movie.id, 15)),
-    fetchRow((db) => fansAlsoLiked(db, movie.id, 15)),
+    readCatalog((db) => similarMovies(db, movie.id, 15), []),
+    readCatalog((db) => fansAlsoLiked(db, movie.id, 15), []),
   ]);
 
   return (

@@ -72,11 +72,11 @@ vi.mock("@/lib/api", () => ({
 const renderPage = (page: ReactElement) => render(<ToastProvider>{page}</ToastProvider>);
 
 describe("MovieDetailPage", () => {
-  it("prerenders every title and 404s the rest without a function", async () => {
+  it("prerenders every title once, never regenerates it, and 404s the rest without a function", async () => {
     catalog.pages = [[{ id: arrival.id }], [{ id: darkSeries.id }]];
     expect(await generateStaticParams()).toEqual([{ id: arrival.id }, { id: darkSeries.id }]);
     expect(dynamicParams).toBe(false);
-    expect(revalidate).toBe(86400);
+    expect(revalidate).toBe(false);
   });
 
   it("renders the title from Supabase", async () => {
@@ -101,15 +101,28 @@ describe("MovieDetailPage", () => {
     expect(screen.getByText(/From MovieLens 32M ratings by GroupLens Research/)).toBeInTheDocument();
   });
 
-  it("still renders the page when the fans-also-liked read fails", async () => {
+  it.each(["similar_titles", "fans_also_liked"])(
+    "fails the page when the %s read fails, so the build retries it",
+    async (rpc) => {
+      catalog.title = arrival;
+      catalog.rpcs = {};
+      catalog.failingRpcs = [rpc];
+      catalog.pages = [];
+      await expect(MovieDetailPage({ params: Promise.resolve({ id: arrival.id }) })).rejects.toThrow(
+        `${rpc} does not exist`,
+      );
+    },
+  );
+
+  it("shows a title with no neighbours of either kind without their rows", async () => {
     catalog.title = arrival;
-    catalog.rpcs = { similar_titles: [{ id: darkSeries.id }] };
-    catalog.failingRpcs = ["fans_also_liked"];
-    catalog.pages = [[darkSeries]];
+    catalog.rpcs = {};
+    catalog.failingRpcs = [];
+    catalog.pages = [];
     renderPage(await MovieDetailPage({ params: Promise.resolve({ id: arrival.id }) }));
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Arrival");
-    expect(screen.getByRole("heading", { level: 3, name: "Similar Titles" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Similar Titles" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 3, name: "Fans Also Liked" })).not.toBeInTheDocument();
     expect(screen.queryByText(/MovieLens/)).not.toBeInTheDocument();
   });

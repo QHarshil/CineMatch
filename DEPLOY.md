@@ -287,6 +287,35 @@ minutes. The ranker is private, so it warms on the first recommendation. Do not 
 `--min-instances 1`: a pinned warm instance is billed and would leave the free
 tier.
 
+## Supabase memory and disk IO
+
+The free Nano instance has 431 MB of RAM for Postgres and Supabase's own
+services, and Supabase's generated config gave Postgres 224 MB of
+`shared_buffers` for a 60 MB database. Most of that sat in swap, and swap
+reads count against the instance's disk IO budget, which is about 43 Mbps
+(5.4 MB/s) at baseline with a short daily burst. On 2026-12-05 the root disk
+read 2.3 MB/s while idle and 8 to 24 MB/s for minutes after a single title
+page rebuild, and Supabase warned that the budget was running out.
+
+Two changes followed. Title pages read stored neighbours and are built only at
+deploy (migrations 0020 and 0021, `--refresh-similar` in `scripts/`). And
+`shared_buffers` is overridden to 64 MB, which still holds the whole
+database; reads past it come from the OS page cache, which the kernel can drop
+without writing to swap:
+
+```bash
+supabase --experimental postgres-config get --remote=<project-ref>
+supabase --experimental postgres-config update --remote=<project-ref> --config shared_buffers=64MB --yes
+supabase --experimental postgres-config delete --remote=<project-ref> --config shared_buffers --yes
+```
+
+`update` and `delete` restart Postgres, which took about 10 s. The override
+also applies after a compute upgrade, so delete it when moving off Nano. The
+Prometheus endpoint at `/customer/v1/privileged/metrics` (basic auth
+`service_role` and the secret key) shows swap (`node_vmstat_pswpin`,
+`node_vmstat_pswpout`) and per-disk reads; its values refresh about once a
+minute, so compare samples a few minutes apart.
+
 ## Tracing
 
 Assistant runs can be traced with OpenTelemetry. It is off by default.

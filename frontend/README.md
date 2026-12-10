@@ -44,8 +44,9 @@ cp .env.local.example .env.local
 | `NEXT_PUBLIC_API_URL` | Go backend URL (default `http://localhost:8080`) |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare Turnstile site key. When set, guest and magic-link sign-in fetch a token Supabase Auth verifies; unset in local dev skips the widget |
 
-Only `NEXT_PUBLIC_*` vars reach the browser. The Supabase service key, TMDB
-token, OpenAI key, and OMDb key all stay in the Go backend.
+Only `NEXT_PUBLIC_*` vars reach the browser. The Supabase service key and
+Gemini key are read by the Go backend and `scripts/`; the TMDB token and OMDb
+key only by `scripts/`.
 
 ## Pages
 

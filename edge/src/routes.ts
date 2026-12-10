@@ -21,7 +21,7 @@ export interface ResolvedRoute extends RouteSpec {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const MOVIE_PATH = /^\/movies\/([^/]+)(\/ratings)?$/;
+const MOVIE_PATH = /^\/movies\/([^/]+)$/;
 
 // Mirrors backend/main.go. Param lists come from the handlers in backend/handlers.
 const FIXED_ROUTES = new Map<string, RouteSpec>([
@@ -44,7 +44,6 @@ const FIXED_ROUTES = new Map<string, RouteSpec>([
   ["/assistant/preferences/keep", { methods: { POST: "write" } }],
 ]);
 
-// Covers /movies/{id} and /movies/{id}/ratings.
 const MOVIE_ROUTE: RouteSpec = { methods: { GET: "default" }, cache: { params: [] } };
 
 /** Matches a request path against the API allowlist. Returns null for anything the Go router does not serve. */
@@ -55,8 +54,7 @@ export function resolveRoute(pathname: string): ResolvedRoute | null {
   const movie = MOVIE_PATH.exec(pathname);
   const movieId = movie?.[1];
   if (movie && movieId && UUID_PATTERN.test(movieId)) {
-    const ratings = movie[2] ?? "";
-    return { ...MOVIE_ROUTE, path: `/movies/${movieId.toLowerCase()}${ratings}` };
+    return { ...MOVIE_ROUTE, path: `/movies/${movieId.toLowerCase()}` };
   }
   return null;
 }

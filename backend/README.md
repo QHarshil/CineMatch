@@ -25,7 +25,6 @@ Environment variables, read from the repo-root `.env` or the shell:
 | `APP_PORT` | no | `8080` |
 | `ALLOWED_ORIGINS` | no | `http://localhost:3000` |
 | `RATE_LIMIT_RPM` | no | `60` |
-| `OMDB_API_KEY` | no | - (IMDb/Rotten Tomatoes ratings are hidden if unset) |
 | `GEMINI_API_KEY` | no | - (query embeddings for `/discover`; search runs keyword-only if unset). Use a key from a Google Cloud project with no billing account, so calls past the free quota get 429 instead of a bill |
 | `EMBED_MODEL` | no | `gemini-embedding-001`; must match the model that embedded the catalog |
 | `EMBED_DAILY_LIMIT` | no | `950` upstream embedding calls per instance per UTC day, just under the free tier's 1,000 a day |
@@ -89,14 +88,6 @@ Single movie by UUID. Returns 404 if not found.
   "popularity": 99.9,
   "runtime": 148
 }
-```
-
-**GET /movies/{id}/ratings**
-
-Aggregate IMDb and Rotten Tomatoes scores from OMDb, looked up by title, year, and type, then cached in memory (24h TTL; failed lookups for 15 minutes). Calls use https, since the key travels in the query string. After a 401 (bad key or daily limit reached) the client stops calling OMDb for an hour. Either score may be `null` when OMDb has no value for it; the body is empty (both `null`) when `OMDB_API_KEY` is unset or OMDb is unreachable, so the detail page degrades gracefully.
-
-```json
-{ "imdb_rating": 8.4, "rt_rating": 87 }
 ```
 
 **GET /search?q=inception&limit=20**
@@ -271,7 +262,7 @@ Both are limited to 20 requests per minute per user, like other writes.
 4. `RateLimiter` - global 60 req/min per IP
 5. `StructuredLogger` - JSON log per request: method, path, status, latency_ms, bytes, request_id, remote_addr
 6. `Recoverer` - catches panics so one bad request doesn't crash the server
-7. `SecurityHeaders` - X-Content-Type-Options nosniff, X-Frame-Options DENY, Cache-Control no-store. The public catalog routes add `PublicCache`, which marks a 200 `public` with an `s-maxage` the edge Worker uses as its TTL: 5 minutes for `/movies`, `/search` and `/discover`, an hour for a title, a day for its ratings. Errors and cache fallbacks stay `no-store`
+7. `SecurityHeaders` - X-Content-Type-Options nosniff, X-Frame-Options DENY, Cache-Control no-store. The public catalog routes add `PublicCache`, which marks a 200 `public` with an `s-maxage` the edge Worker uses as its TTL: 5 minutes for `/movies`, `/search` and `/discover`, and an hour for a title. Errors and cache fallbacks stay `no-store`
 8. `RequireJSONContentType` - rejects POST/PUT/PATCH without `application/json` (415)
 9. `MaxBodySize` - rejects request bodies over 10KB (413)
 

@@ -74,7 +74,6 @@ ALLOWED_ORIGINS=https://cinematch.harshilc.com bash deploy/cloudrun-backend.sh
 | `DEPLOY_LLM_BASE_URL`, `DEPLOY_LLM_MODEL`, `DEPLOY_LLM_API_KEY` | The assistant model; search-only answers without them |
 | `DEPLOY_LLM_REASONING_EFFORT` | Set only if the provider accepts `reasoning_effort` |
 | `ASSISTANT_*_DAILY_*`, `EMBED_DAILY_LIMIT` | Budgets; match them to the provider's free tier. `EMBED_DAILY_LIMIT` defaults to 950, under Gemini's 1,000 embedding requests a day |
-| `OMDB_API_KEY` | IMDb and Rotten Tomatoes ratings |
 
 `LLM_*` in `.env` points at a local Ollama for development, so production reads
 the separate `DEPLOY_LLM_*` keys.
@@ -139,7 +138,7 @@ redirect allow list needs a wildcard entry such as
 ### Order matters
 
 Apply migrations in number order, each before the code that uses it. On the
-current release three steps depend on each other:
+current release these steps depend on each other:
 
 - `0013` closes `movies.embedding` to the browser. A frontend built before it
   reads that column for similar titles, which then come back empty, so deploy
@@ -157,6 +156,20 @@ current release three steps depend on each other:
   empty Similar Titles row.
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
+- `0023` adds `movie_ratings`, which title pages read at build time. A
+  frontend build from this release fails against a database without it, so
+  apply it first. Fill it after the new backend is live, because the old one
+  still calls OMDb with the same key. A run makes at most 900 of the key's
+  1,000 daily requests, so the first fill of about 2,060 titles takes three
+  days:
+
+  ```bash
+  cd scripts
+  go run . --ratings   # once a day until it logs still_due=0
+  ```
+
+  Then rebuild the frontend so the pages show the scores, and add the key as
+  the `OMDB_API_KEY` repo secret for the monthly refresh.
 
 `0022` revokes client writes on `interactions`, `ratings` and `users`. It has
 no ordering constraint, because no client writes these tables.
@@ -266,7 +279,9 @@ browser is allowed to call the Worker once this is set and rebuilt.
 ## Catalog refresh
 
 `refresh-catalog.yml` adds new releases on the 1st of each month, and the
-seeder then recomputes every title's stored similar titles.
+seeder then recomputes every title's stored similar titles. The workflow next
+stores OMDb scores for up to 900 titles, unchecked titles first by popularity,
+then those checked over 25 days ago.
 `/movie/[id]` pages are built at deploy time and never regenerated, so a new
 title's page is a 404, and changed ratings and similar titles stay as they
 were, until the next production build. The workflow's rebuild step requests that build

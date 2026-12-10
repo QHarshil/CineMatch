@@ -269,7 +269,7 @@ browser is allowed to call the Worker once this is set and rebuilt.
 seeder then recomputes every title's stored similar titles.
 `/movie/[id]` pages are built at deploy time and never regenerated, so a new
 title's page is a 404, and changed ratings and similar titles stay as they
-were, until the next production build. The workflow's last step requests that build
+were, until the next production build. The workflow's rebuild step requests that build
 through a Vercel deploy hook stored as the `VERCEL_DEPLOY_HOOK` repo secret.
 Deploy hooks need the Vercel project connected to its Git repository. Without
 the secret the step only warns, and a manual `vercel --prod` from the repo root

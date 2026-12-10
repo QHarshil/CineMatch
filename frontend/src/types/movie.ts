@@ -17,6 +17,17 @@ export interface Movie {
   original_language?: string;
 }
 
+/** IMDb and Rotten Tomatoes scores stored from OMDb. Either may be null. */
+export interface StoredRatings {
+  imdb_rating: number | null;
+  rt_rating: number | null;
+}
+
+/** A title page's row. movie_ratings is null until the ratings refresh checks the title. */
+export interface MovieDetail extends Movie {
+  movie_ratings: StoredRatings | null;
+}
+
 /** A row of the similar_titles RPC: a neighbor of the seed title with its cosine similarity. */
 export interface SimilarTitle extends Pick<Movie, "id" | "title" | "genres" | "vote_average" | "poster_path"> {
   similarity: number;

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Movie, SimilarTitle } from "@/types/movie";
+import type { Movie, MovieDetail, SimilarTitle } from "@/types/movie";
 
 /**
  * Catalog reads that go straight to Supabase under RLS. Every page and route
@@ -37,11 +37,15 @@ async function rows<T>(query: PromiseLike<{ data: unknown; error: { message: str
   return (data ?? []) as T[];
 }
 
-/** One title by ID, or null when the catalog has no such title. */
-export async function movieById(db: SupabaseClient, id: string): Promise<Movie | null> {
-  const { data, error } = await db.from("movies").select(MOVIE_FIELDS).eq("id", id).maybeSingle();
+/** One title by ID with its stored IMDb and Rotten Tomatoes scores, or null when the catalog has no such title. */
+export async function movieById(db: SupabaseClient, id: string): Promise<MovieDetail | null> {
+  const { data, error } = await db
+    .from("movies")
+    .select(`${MOVIE_FIELDS},movie_ratings(imdb_rating,rt_rating)`)
+    .eq("id", id)
+    .maybeSingle();
   if (error) throw new Error(`Catalog read failed: ${error.message}`);
-  return data as Movie | null;
+  return data as MovieDetail | null;
 }
 
 // PostgREST caps each response, so IDs are read in pages until one comes back empty.

@@ -111,8 +111,7 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
               </div>
             )}
 
-            {/* IMDb / Rotten Tomatoes from OMDb, loaded client-side */}
-            <MovieRatings movieId={movie.id} />
+            <MovieRatings ratings={movie.movie_ratings} />
 
             {movie.genres.length > 0 && (
               <div className="flex flex-wrap justify-center gap-2 sm:justify-start">

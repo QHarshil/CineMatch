@@ -158,6 +158,9 @@ current release three steps depend on each other:
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
 
+`0022` revokes client writes on `interactions`, `ratings` and `users`. It has
+no ordering constraint, because no client writes these tables.
+
 Moving a public deployment behind the Worker:
 
 1. `bash deploy/service-accounts.sh`, then deploy the Worker (`edge/README.md`).

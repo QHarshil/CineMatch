@@ -117,10 +117,12 @@ Outbound `fetch` is mocked, so the tests need no network and no Cloudflare accou
 
 ## Deploy
 
-Not run from this repo yet. With a logged-in wrangler:
+From `edge/`, with a logged-in wrangler and gcloud. The key goes from gcloud into the secret without touching disk, and a failed `gcloud` leaves the current secret in place. Run the first two lines only to set or rotate the key, then delete the old key with `gcloud iam service-accounts keys delete`; each account holds at most 10 keys.
 
 ```sh
-npx wrangler secret put GCP_SA_KEY < service-account.json
+key=$(gcloud iam service-accounts keys create - \
+  --iam-account "cinematch-edge@<project>.iam.gserviceaccount.com") \
+  && printf %s "$key" | npx wrangler secret put GCP_SA_KEY
 npx wrangler deploy \
   --var BACKEND_URL:https://<backend>.run.app \
   --var ALLOWED_ORIGINS:https://<site origin>

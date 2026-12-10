@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,42 +127,50 @@ func TestGetMovieRatings(t *testing.T) {
 }
 
 func TestGetMovieRatingsServesCache(t *testing.T) {
-	validID := "11111111-1111-1111-1111-111111111111"
-	imdb := 7.7
-	cache := omdb.NewCache(time.Minute, time.Minute)
-	cache.Set(validID, &omdb.Ratings{IMDb: &imdb})
+	cachedID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	// Upper- and mixed-case forms of the cached ID must hit the same entry.
+	for _, requestID := range []string{cachedID, "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE", "aAaAaAaA-bBbB-4cCc-8dDd-eEeEeEeEeEeE"} {
+		t.Run(requestID, func(t *testing.T) {
+			imdb := 7.7
+			cache := omdb.NewCache(time.Minute, time.Minute)
+			cache.Set(cachedID, &omdb.Ratings{IMDb: &imdb})
 
-	// A fetcher that would error, plus a querier that fails the test if called,
-	// proves the cache short-circuits before any OMDb lookup.
-	fetcher := &stubFetcher{err: errors.New("should not be called")}
-	q := &stubQuerier{
-		getMovieByIDFunc: func(_ context.Context, _ string) (*db.Movie, error) {
-			t.Fatal("GetMovieByID should not run on a cache hit")
-			return nil, nil
-		},
-	}
+			// A fetcher that would error, plus a querier that fails the test if called,
+			// proves the cache short-circuits before any OMDb lookup.
+			fetcher := &stubFetcher{err: errors.New("should not be called")}
+			q := &stubQuerier{
+				getMovieByIDFunc: func(_ context.Context, _ string) (*db.Movie, error) {
+					t.Fatal("GetMovieByID should not run on a cache hit")
+					return nil, nil
+				},
+			}
 
-	r := chi.NewRouter()
-	r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, fetcher, cache))
-	req := httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+			r := chi.NewRouter()
+			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, fetcher, cache))
+			req := httptest.NewRequest(http.MethodGet, "/movies/"+requestID+"/ratings", nil)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if fetcher.called {
-		t.Error("fetcher was called despite a cache hit")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if fetcher.called {
+				t.Error("fetcher was called despite a cache hit")
+			}
+		})
 	}
 }
 
-func TestGetMovieRatingsCachesFailedLookups(t *testing.T) {
-	validID := "11111111-1111-1111-1111-111111111111"
+func TestGetMovieRatingsCachesLookups(t *testing.T) {
+	validID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	imdb := 8.3
 	tests := []struct {
 		name       string
+		ratings    *omdb.Ratings
 		fetchErr   error
 		wantCached bool
 	}{
+		{name: "omdb answer is cached", ratings: &omdb.Ratings{IMDb: &imdb}, wantCached: true},
 		{name: "omdb error is cached", fetchErr: errors.New("omdb down"), wantCached: true},
 		{name: "omdb pause is cached", fetchErr: omdb.ErrPaused, wantCached: true},
 		{name: "client disconnect is not cached", fetchErr: context.Canceled, wantCached: false},
@@ -175,9 +184,11 @@ func TestGetMovieRatingsCachesFailedLookups(t *testing.T) {
 			}
 			cache := omdb.NewCache(time.Hour, time.Minute)
 			r := chi.NewRouter()
-			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, &stubFetcher{err: tc.fetchErr}, cache))
+			r.Get("/movies/{id}/ratings", handlers.GetMovieRatings(q, &stubFetcher{ratings: tc.ratings, err: tc.fetchErr}, cache))
+			// An upper-case request must store under the lower-case ID that
+			// every later spelling of it reads.
 			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+validID+"/ratings", nil))
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/movies/"+strings.ToUpper(validID)+"/ratings", nil))
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", rec.Code)

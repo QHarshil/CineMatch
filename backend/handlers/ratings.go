@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/harshilc/cinematch-backend/middleware"
@@ -36,6 +37,9 @@ func GetMovieRatings(querier DBQuerier, fetcher RatingsFetcher, cache RatingsCac
 			writeError(w, http.StatusBadRequest, "id must be a valid UUID")
 			return
 		}
+		// The cache is keyed by ID, so case variants of one UUID must share an
+		// entry or each costs an OMDb call.
+		id = strings.ToLower(id)
 
 		if cached, failed, ok := cache.Get(id); ok {
 			// A remembered failure stands in for OMDb's answer, so it stays out

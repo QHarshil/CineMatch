@@ -3,13 +3,16 @@
 // languages, in popularity order (initial seed) or by most recent release (the
 // freshness cron). With --reembed it re-embeds the existing catalog in place
 // instead. A seed or re-embed that writes vectors ends by recomputing each
-// title's stored similar titles; --refresh-similar does only that.
+// title's stored similar titles; --refresh-similar does only that. --ratings
+// stores IMDb and Rotten Tomatoes scores from OMDb for titles not checked in
+// the last 25 days, at most 900 a run to stay under the free daily quota.
 //
 // Usage:
 //
 //	go run . [--dry-run] [--media movie|tv|both] [--mode popular|recent] [--count N] [--languages en,ko]
 //	go run . --reembed [--dry-run]
 //	go run . --refresh-similar
+//	go run . --ratings
 //
 // Examples:
 //
@@ -19,8 +22,8 @@
 //	go run . --reembed --dry-run                            # count rows not yet on EMBED_MODEL
 //
 // Required env vars: SUPABASE_URL and SUPABASE_SECRET_KEY; GEMINI_API_KEY
-// except with --refresh-similar; TMDB_READ_ACCESS_TOKEN for a seed. EMBED_MODEL
-// defaults to
+// except with --refresh-similar or --ratings; TMDB_READ_ACCESS_TOKEN for a
+// seed; OMDB_API_KEY with --ratings. EMBED_MODEL defaults to
 // gemini-embedding-001. Reads ../.env relative to the scripts/ directory, then
 // falls back to process environment.
 package main
@@ -129,10 +132,15 @@ func main() {
 	languages := flag.String("languages", "en,ko", "comma-separated TMDB original-language codes to include")
 	reembed := flag.Bool("reembed", false, "re-embed every catalog row not yet embedded with EMBED_MODEL, in place; safe to stop and rerun")
 	refreshSimilar := flag.Bool("refresh-similar", false, "only recompute each title's stored similar titles from the current vectors")
+	ratings := flag.Bool("ratings", false, fmt.Sprintf("only store OMDb scores for titles unchecked in %d days, up to %d lookups", int(ratingsMaxAge.Hours()/24), omdbLookupsPerRun))
 	flag.Parse()
 
-	if *refreshSimilar && (*reembed || *dryRun) {
-		slog.Error("--refresh-similar runs alone, without --reembed or --dry-run")
+	if *refreshSimilar && (*reembed || *dryRun || *ratings) {
+		slog.Error("--refresh-similar runs alone, without --reembed, --dry-run or --ratings")
+		os.Exit(1)
+	}
+	if *ratings && (*reembed || *dryRun) {
+		slog.Error("--ratings runs alone, without --reembed or --dry-run")
 		os.Exit(1)
 	}
 
@@ -153,9 +161,10 @@ func main() {
 	}
 
 	cfg := struct {
-		tmdbToken, geminiKey, embedModel, supabaseURL, supabaseKey string
+		tmdbToken, geminiKey, omdbKey, embedModel, supabaseURL, supabaseKey string
 	}{
 		tmdbToken:   os.Getenv("TMDB_READ_ACCESS_TOKEN"),
+		omdbKey:     os.Getenv("OMDB_API_KEY"),
 		geminiKey:   os.Getenv("GEMINI_API_KEY"),
 		embedModel:  strings.TrimPrefix(os.Getenv("EMBED_MODEL"), "models/"),
 		supabaseURL: strings.TrimSuffix(os.Getenv("SUPABASE_URL"), "/"),
@@ -166,13 +175,17 @@ func main() {
 	}
 	required := "SUPABASE_URL, SUPABASE_SECRET_KEY"
 	missing := cfg.supabaseURL == "" || cfg.supabaseKey == ""
-	if !*refreshSimilar {
+	switch {
+	case *ratings:
+		required = "OMDB_API_KEY, " + required
+		missing = missing || cfg.omdbKey == ""
+	case *refreshSimilar:
+	case *reembed:
 		required = "GEMINI_API_KEY, " + required
 		missing = missing || cfg.geminiKey == ""
-	}
-	if !*reembed && !*refreshSimilar {
-		required = "TMDB_READ_ACCESS_TOKEN, " + required
-		missing = missing || cfg.tmdbToken == ""
+	default:
+		required = "TMDB_READ_ACCESS_TOKEN, GEMINI_API_KEY, " + required
+		missing = missing || cfg.tmdbToken == "" || cfg.geminiKey == ""
 	}
 	if missing {
 		slog.Error("missing required env vars", "required", required)
@@ -190,6 +203,13 @@ func main() {
 	if *refreshSimilar {
 		if err := refreshSimilarTitles(ctx, catalog); err != nil {
 			slog.Error("similar-title refresh stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *ratings {
+		if err := refreshRatings(ctx, catalog, newOMDbClient(cfg.omdbKey), time.Now()); err != nil {
+			slog.Error("ratings refresh stopped", "error", err)
 			os.Exit(1)
 		}
 		return

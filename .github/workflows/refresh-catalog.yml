@@ -1,10 +1,11 @@
 name: Refresh catalog
 
 # Monthly: seed new English and Korean releases (upserts, so no duplicates),
-# recompute each title's stored similar titles, and backfill their details,
-# then rebuild the site. Guest cleanup runs in
+# recompute each title's stored similar titles, backfill their details, store
+# IMDb and Rotten Tomatoes scores, then rebuild the site. Guest cleanup runs in
 # maintenance.yml. Needs the repo secrets TMDB_READ_ACCESS_TOKEN,
-# GEMINI_API_KEY, SUPABASE_URL, and SUPABASE_SECRET_KEY. The Gemini key comes
+# GEMINI_API_KEY, SUPABASE_URL, and SUPABASE_SECRET_KEY. OMDB_API_KEY is
+# optional; without it new titles show no IMDb or Rotten Tomatoes scores. The Gemini key comes
 # from a project with no billing account, so a run past the free quota saves
 # titles without vectors for go run . --reembed to fill in, and costs nothing.
 
@@ -41,6 +42,22 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node backfill_details.ts
+      - name: Store IMDb and Rotten Tomatoes scores
+        id: ratings
+        # A failure or a stall here still lets the rebuild publish the new
+        # titles; the last step fails the run.
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$OMDB_API_KEY" ]; then
+            echo "::warning::OMDB_API_KEY is not set. New titles show no IMDb or Rotten Tomatoes scores."
+            exit 0
+          fi
+          go run . --ratings
       - name: Rebuild the site so new titles get pages
         # /movie/[id] pages are built at deploy time, so a new title 404s until
         # the next production build. VERCEL_DEPLOY_HOOK is optional; see
@@ -79,3 +96,8 @@ jobs:
             exit 1
           fi
           echo "every title has a vector"
+      - name: Fail if the ratings refresh failed
+        if: ${{ !cancelled() && steps.ratings.outcome == 'failure' }}
+        run: |
+          echo "::error::The ratings refresh failed. Check its log, then run go run . --ratings in scripts/ and rebuild the site."
+          exit 1

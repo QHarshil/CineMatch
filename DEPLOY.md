@@ -316,6 +316,12 @@ Prometheus endpoint at `/customer/v1/privileged/metrics` (basic auth
 `node_vmstat_pswpout`) and per-disk reads; its values refresh about once a
 minute, so compare samples a few minutes apart.
 
+Every frontend build renders all 2,060 title pages with four or five Supabase
+requests each, about 8,800 in all. On 2026-12-10 UTC the ten minutes around
+one such build averaged 10 MB/s of root-disk reads, twice the baseline.
+`frontend/vercel.json` therefore turns off Git-triggered builds for every
+branch except `main`, so pushing a feature branch builds nothing.
+
 ## Tracing
 
 Assistant runs can be traced with OpenTelemetry. It is off by default.

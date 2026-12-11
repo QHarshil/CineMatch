@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { hasSessionCookie, loadSupabaseBrowserClient } from "@/lib/supabase-loader";
+import { track } from "@/lib/telemetry";
 
 interface AuthState {
   session: Session | null;
@@ -75,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         options: { emailRedirectTo: callback.toString(), captchaToken },
       });
       if (error) throw error;
+      track({ name: "signin_start", detail: "email" });
     },
     [connect],
   );
@@ -84,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const supabase = await connect();
       const { error } = await supabase.auth.signInAnonymously({ options: { captchaToken } });
       if (error) throw error;
+      track({ name: "signin_done", detail: "guest" });
     },
     [connect],
   );

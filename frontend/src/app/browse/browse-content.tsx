@@ -6,6 +6,7 @@ import { Film, ChevronDown } from "lucide-react";
 import type { Movie, RetrievalMode } from "@/types/movie";
 import { discoverTitles } from "@/lib/api";
 import { MovieCard } from "@/components/movie-card";
+import { track } from "@/lib/telemetry";
 import { loadSupabaseBrowserClient } from "@/lib/supabase-loader";
 import { BROWSE_PAGE_SIZE, browseTitles, type CatalogSort } from "@/lib/catalog";
 
@@ -75,6 +76,7 @@ export function BrowseContent({ genres, initialTitles, searchQuery }: BrowseCont
       try {
         if (isSearchMode) {
           const { results, retrieval: mode } = await discoverTitles(searchQuery, { limit: 40 });
+          track({ name: "search", surface: "browse", detail: mode, count: results.length });
           return { results, mode, more: false };
         }
         const results = await fetchFromSupabase(genre, sortKey, 0);
@@ -216,7 +218,14 @@ export function BrowseContent({ genres, initialTitles, searchQuery }: BrowseCont
         <>
           <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {movies.map((movie, index) => (
-              <MovieCard key={movie.id} movie={movie} sizes={GRID_CARD_SIZES} aboveFold={index < ABOVE_FOLD_CARDS} />
+              <MovieCard
+                key={movie.id}
+                movie={movie}
+                sizes={GRID_CARD_SIZES}
+                aboveFold={index < ABOVE_FOLD_CARDS}
+                surface={isSearchMode ? "browse:search" : "browse:catalog"}
+                position={index}
+              />
             ))}
           </div>
 

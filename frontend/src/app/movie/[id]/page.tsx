@@ -136,13 +136,13 @@ export default async function MovieDetailPage({ params }: { params: Promise<{ id
 
       {neighbors.length > 0 && (
         <div className="mx-auto max-w-7xl px-4 py-10 lg:px-8">
-          <ScrollRow title="Similar Titles" movies={neighbors} />
+          <ScrollRow title="Similar Titles" movies={neighbors} surface="title:similar" />
         </div>
       )}
 
       {fans.length > 0 && (
         <div className="mx-auto max-w-7xl px-4 pb-10 lg:px-8">
-          <ScrollRow title="Fans Also Liked" movies={fans} />
+          <ScrollRow title="Fans Also Liked" movies={fans} surface="title:fans" />
           <p className="mt-3 text-xs text-muted-foreground">
             From MovieLens 32M ratings by GroupLens Research at the University of Minnesota, used for non-commercial
             purposes. CineMatch is not endorsed by the University of Minnesota or GroupLens.

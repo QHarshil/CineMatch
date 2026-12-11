@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { track } from "@/lib/telemetry";
 import { AuthProvider, useAuth } from "./auth-context";
+
+vi.mock("@/lib/telemetry", () => ({ track: vi.fn() }));
 
 const auth = vi.hoisted(() => ({
   session: null as { user: { id: string } } | null,
@@ -59,7 +62,7 @@ describe("AuthProvider", () => {
     expect(createSupabaseBrowserClient).toHaveBeenCalledTimes(1);
   });
 
-  it("loads the client on demand and passes the CAPTCHA token to both sign-in calls", async () => {
+  it("loads the client on demand, passes the CAPTCHA token to both sign-in calls and counts each", async () => {
     auth.session = null;
     function SignInButtons() {
       const { signInAsGuest, signInWithMagicLink } = useAuth();
@@ -82,6 +85,7 @@ describe("AuthProvider", () => {
     await waitFor(() =>
       expect(auth.signInAnonymously).toHaveBeenCalledWith({ options: { captchaToken: "guest-token" } }),
     );
+    await waitFor(() => expect(track).toHaveBeenCalledWith({ name: "signin_done", detail: "guest" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
     await waitFor(() =>
@@ -90,5 +94,6 @@ describe("AuthProvider", () => {
         options: { emailRedirectTo: "http://localhost:3000/auth/callback", captchaToken: "link-token" },
       }),
     );
+    await waitFor(() => expect(track).toHaveBeenCalledWith({ name: "signin_start", detail: "email" }));
   });
 });

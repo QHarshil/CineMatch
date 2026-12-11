@@ -258,6 +258,7 @@ export default function ForYouPage() {
           <ScrollRow
             title={isDemoMode ? "Top Picks" : "Top Picks for You"}
             movies={topPicks}
+            surface={isDemoMode ? "for-you:demo" : "for-you:top-picks"}
             renderBelow={isDemoMode ? undefined : (movie) => <PickExplanation explanation={explanations[movie.id]} />}
           />
         </div>
@@ -265,13 +266,17 @@ export default function ForYouPage() {
 
       {becauseYouLiked.map((section) => (
         <div key={section.likedMovie.id} className="mb-12">
-          <ScrollRow title={`Because you liked ${section.likedMovie.title}`} movies={section.similarMovies} />
+          <ScrollRow
+            title={`Because you liked ${section.likedMovie.title}`}
+            movies={section.similarMovies}
+            surface="for-you:because"
+          />
         </div>
       ))}
 
       {popular.length > 0 && (
         <div className="mb-12">
-          <ScrollRow title="Popular Right Now" movies={popular} seeAllHref="/browse" />
+          <ScrollRow title="Popular Right Now" movies={popular} seeAllHref="/browse" surface="for-you:popular" />
         </div>
       )}
     </div>

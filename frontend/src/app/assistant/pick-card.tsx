@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Heart, Star, ThumbsDown } from "lucide-react";
 import { RateLimitError, toggleInteraction } from "@/lib/api";
+import { track } from "@/lib/telemetry";
 import { confidenceOf, toolLabel } from "@/lib/assistant-session";
 import type { AssistantPick } from "@/lib/assistant-stream";
 import { useToast } from "@/components/toast";
@@ -24,6 +25,7 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
   const [pending, setPending] = useState(false);
   const confidence = confidenceOf(pick.similarity);
   const kind = movie.media_type === "tv" ? "Series" : "Film";
+  const countOpen = () => track({ name: "open", surface: "assistant", position: index });
 
   async function give(type: "like" | "dislike") {
     if (!token || pending) return;
@@ -31,6 +33,7 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
     try {
       const result = await toggleInteraction(token, movie.id, type);
       const next = result.action === "added" ? type : null;
+      if (next) track({ name: next, surface: "assistant" });
       setFeedback(next);
       if (next === "like") showToast(`Added ${movie.title} to your taste`, "info");
       if (next === "dislike") showToast(`You will see less like ${movie.title}`, "info");
@@ -49,6 +52,7 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
       <Link
         href={`/movie/${movie.id}`}
         prefetch={false}
+        onClick={countOpen}
         className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden border border-border bg-muted transition-colors group-hover:border-primary"
       >
         {movie.poster_path ? (
@@ -77,7 +81,12 @@ export function PickCard({ pick, token, index }: { pick: AssistantPick; token?: 
           )}
         </p>
         <h3 className="mt-1 font-heading text-base font-semibold leading-tight text-foreground">
-          <Link href={`/movie/${movie.id}`} prefetch={false} className="transition-colors hover:text-primary">
+          <Link
+            href={`/movie/${movie.id}`}
+            prefetch={false}
+            onClick={countOpen}
+            className="transition-colors hover:text-primary"
+          >
             {movie.title}
           </Link>
         </h3>

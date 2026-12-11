@@ -157,9 +157,15 @@ export default async function HomePage() {
           <section className="border-t border-border px-6 py-14 lg:px-8">
             <p className="eyebrow text-primary">The catalog</p>
             <div className="mt-8 space-y-12">
-              {trending.length > 0 && <ScrollRow title="Trending Now" movies={trending} seeAllHref="/browse" />}
-              {topRated.length > 0 && <ScrollRow title="Top Rated" movies={topRated} seeAllHref="/browse" />}
-              {newReleases.length > 0 && <ScrollRow title="New Releases" movies={newReleases} seeAllHref="/browse" />}
+              {trending.length > 0 && (
+                <ScrollRow title="Trending Now" movies={trending} seeAllHref="/browse" surface="home:trending" />
+              )}
+              {topRated.length > 0 && (
+                <ScrollRow title="Top Rated" movies={topRated} seeAllHref="/browse" surface="home:top-rated" />
+              )}
+              {newReleases.length > 0 && (
+                <ScrollRow title="New Releases" movies={newReleases} seeAllHref="/browse" surface="home:new" />
+              )}
             </div>
           </section>
         )}

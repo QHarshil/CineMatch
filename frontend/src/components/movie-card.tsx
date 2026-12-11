@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Star } from "lucide-react";
 import { tmdbImage } from "@/lib/tmdb-image";
+import { track } from "@/lib/telemetry";
 import type { Movie } from "@/types/movie";
 
 interface MovieCardProps {
@@ -13,9 +14,12 @@ interface MovieCardProps {
   matchScore?: number;
   /** In the first visible row, where the poster may be the LCP element. */
   aboveFold?: boolean;
+  /** The list this card sits in, such as home:trending, counted when the card is opened. */
+  surface?: string;
+  position?: number;
 }
 
-export function MovieCard({ movie, sizes, matchScore, aboveFold = false }: MovieCardProps) {
+export function MovieCard({ movie, sizes, matchScore, aboveFold = false, surface, position }: MovieCardProps) {
   const posterUrl = movie.poster_path ? tmdbImage(movie.poster_path) : null;
 
   const primaryGenre = movie.genres[0] ?? null;
@@ -23,7 +27,12 @@ export function MovieCard({ movie, sizes, matchScore, aboveFold = false }: Movie
   // Rows and grids render dozens of cards, and prefetching each would fetch
   // movie pages nobody opens.
   return (
-    <Link href={`/movie/${movie.id}`} prefetch={false} className="group flex flex-col">
+    <Link
+      href={`/movie/${movie.id}`}
+      prefetch={false}
+      onClick={surface ? () => track({ name: "open", surface, position }) : undefined}
+      className="group flex flex-col"
+    >
       <div className="relative aspect-[2/3] w-full overflow-hidden border border-border bg-muted transition-colors duration-200 group-hover:border-primary">
         {posterUrl ? (
           <Image

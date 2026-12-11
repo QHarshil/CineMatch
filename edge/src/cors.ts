@@ -1,6 +1,13 @@
 // Same policy as backend/middleware/cors.go, minus DELETE, which the edge never forwards.
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT"]);
-const ALLOWED_HEADERS = new Set(["accept", "authorization", "x-authorization", "content-type", "x-request-id"]);
+const ALLOWED_HEADERS = new Set([
+  "accept",
+  "authorization",
+  "x-authorization",
+  "content-type",
+  "x-request-id",
+  "x-no-count",
+]);
 const EXPOSED_HEADERS = "X-Request-ID";
 const PREFLIGHT_MAX_AGE_SECONDS = "300";
 const DEFAULT_ORIGIN = "http://localhost:3000";

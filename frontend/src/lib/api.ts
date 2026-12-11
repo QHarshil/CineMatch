@@ -7,6 +7,7 @@ import type {
   ToggleResponse,
 } from "@/types/movie";
 import { authHeaders } from "./assistant-stream";
+import { countingHeaders } from "./counting";
 
 /** The only API origin; every request and the CSP connect-src derive from it. A trailing slash is dropped so paths join cleanly. */
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/+$/, "");
@@ -94,7 +95,7 @@ export function fetchRecommendations(token: string): Promise<RecommendResponse> 
 export function toggleInteraction(token: string, movieId: string, type: InteractionType): Promise<ToggleResponse> {
   return apiFetch<ToggleResponse>("/interactions", {
     method: "POST",
-    headers: authHeaders(token),
+    headers: { ...authHeaders(token), ...countingHeaders() },
     body: JSON.stringify({ movie_id: movieId, type }),
   });
 }
@@ -106,7 +107,7 @@ export function fetchInteractionState(token: string, movieId: string): Promise<I
 export function submitRating(token: string, movieId: string, score: number): Promise<void> {
   return apiFetch("/ratings", {
     method: "PUT",
-    headers: authHeaders(token),
+    headers: { ...authHeaders(token), ...countingHeaders() },
     body: JSON.stringify({ movie_id: movieId, score }),
   });
 }

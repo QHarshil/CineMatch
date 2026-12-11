@@ -51,7 +51,7 @@ export function Composer({ draft = "", busy, disabled, disabledReason, onSend, o
       onSubmit={submit}
       className="sticky bottom-0 z-20 border-t border-border bg-background/95 px-4 py-3 backdrop-blur lg:px-6"
     >
-      <div className="flex items-end gap-2 border border-border bg-background px-3 py-2 transition-colors focus-within:border-primary">
+      <div className="flex items-end gap-2 border border-input bg-background px-3 py-2 transition-colors focus-within:border-primary">
         <label htmlFor="assistant-prompt" className="sr-only">
           Ask the assistant
         </label>

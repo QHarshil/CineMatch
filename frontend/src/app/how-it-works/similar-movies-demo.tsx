@@ -59,7 +59,7 @@ export function SimilarMoviesDemo({ seedMovies }: { seedMovies: SeedMovie[] }) {
               id="seed-movie"
               value={selectedId}
               onChange={(e) => handleSelect(e.target.value)}
-              className="w-full cursor-pointer appearance-none border border-border bg-background py-2.5 pl-10 pr-4 text-sm text-foreground transition-colors focus:border-primary focus:outline-none"
+              className="w-full cursor-pointer appearance-none border border-input bg-background py-2.5 pl-10 pr-4 text-sm text-foreground transition-colors focus:border-primary focus:outline-none"
             >
               <option value="">Select a title...</option>
               {seedMovies.map((m) => (

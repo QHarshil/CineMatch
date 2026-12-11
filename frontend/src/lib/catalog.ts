@@ -71,20 +71,16 @@ export function popularTitles(db: SupabaseClient, limit = 20): Promise<Movie[]> 
   return rows(db.from("movies").select(MOVIE_FIELDS).order("popularity", { ascending: false }).limit(limit));
 }
 
-/** Titles rated 7.5 or higher, most popular first. A raw rating sort surfaces titles with a handful of votes. */
-export function wellRatedTitles(db: SupabaseClient, limit = 20): Promise<Movie[]> {
+/** The most popular titles that have posters, with stored scores, for the home taste picker. */
+export function discoveryPool(db: SupabaseClient, limit = 400): Promise<MovieDetail[]> {
   return rows(
     db
       .from("movies")
-      .select(MOVIE_FIELDS)
-      .gte("vote_average", 7.5)
+      .select(`${MOVIE_FIELDS},movie_ratings(imdb_rating,rt_rating)`)
+      .not("poster_path", "is", null)
       .order("popularity", { ascending: false })
       .limit(limit),
   );
-}
-
-export function newestTitles(db: SupabaseClient, limit = 20): Promise<Movie[]> {
-  return rows(db.from("movies").select(MOVIE_FIELDS).order("release_year", { ascending: false }).limit(limit));
 }
 
 export async function catalogCounts(db: SupabaseClient): Promise<{ movies: number; series: number }> {

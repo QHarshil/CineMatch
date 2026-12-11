@@ -11,19 +11,23 @@ Every beacon event also records the visitor-day hash, country, device class (mob
 | `search` | search results arrive | `browse`, `search-bar:inline`, `search-bar:hero`, `search-bar:header` | retrieval mode on `browse` | | results |
 | `like`, `dislike`, `watch`, `skip` | an interaction is added, not removed | `title`, `assistant` (like and dislike only) | | | |
 | `rate` | a rating is saved | `title` | | | score, 1 to 10 |
+| `taste_pick` | a title is picked on the home, not removed | `home:taste` | | index in the grid | |
+| `dismiss` | a trait is muted on the home | `home:taste` | the trait, such as `sci-fi` | | |
+| `save` | a recommended title on the home is saved, not unsaved | `home:taste-picks` | | | |
 | `assistant` | an assistant run finishes | | run status | | picks shown |
 | `signin_start` | a magic link is sent | | `email` | | |
 | `signin_done` | a magic link lands, or guest sign-in succeeds | | `email`, `guest` | | |
 
 The Worker also writes `like`, `dislike`, `watch`, `skip` and `rate` when the API adds an interaction or saves a rating, keyed by a daily hash of the account, with no surface and `blob9` set to `api`. Of these, only a like or a rating of 7 or more counts toward the north star. The browser's copies carry the surface. When counting is off (Global Privacy Control, Do Not Track or the `/product` opt-out), the API client sends `X-No-Count: 1` on these writes and the Worker skips them.
 
-`save`, `dismiss`, `mood` and `taste_pick` are accepted by the Worker for the taste-profile home and not sent yet.
+`mood` is accepted by the Worker and not sent yet. The home's saved list stays in the browser.
 
 ## Surfaces for `open`
 
 | Surface | List |
 |---|---|
-| `home:trending`, `home:top-rated`, `home:new` | home page rows |
+| `home:taste-picks` | titles recommended from the home's taste picks |
+| `home:saved` | titles saved on the home |
 | `title:similar`, `title:fans` | title page rows |
 | `for-you:top-picks`, `for-you:because`, `for-you:popular` | For You rows |
 | `for-you:demo` | demo profiles shown to signed-out visitors |

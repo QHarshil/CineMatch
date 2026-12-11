@@ -15,7 +15,7 @@ interface ScrollRowProps {
   seeAllHref?: string;
   /** Extra content under each card, such as why it was recommended. */
   renderBelow?: (movie: Movie) => ReactNode;
-  /** Passed to each card for open events, such as home:trending. */
+  /** Passed to each card for open events, such as title:similar. */
   surface?: string;
 }
 

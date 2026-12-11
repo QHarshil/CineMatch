@@ -92,7 +92,7 @@ export function ExchangeView({
           )}
 
           {exchange.status === "fallback" && (
-            <p className="eyebrow inline-flex items-center gap-2 border border-amber/60 bg-amber/10 px-2.5 py-1 text-[#8a5a00]">
+            <p className="eyebrow inline-flex items-center gap-2 border border-amber/60 bg-amber/10 px-2.5 py-1 text-amber">
               Search fallback
             </p>
           )}

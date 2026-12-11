@@ -373,7 +373,7 @@ export default async function HowItWorksPage() {
 function SectionHeading({ number, title, subtitle }: { number: string; title: string; subtitle: string }) {
   return (
     <div className="mb-10">
-      <p className="mb-3 font-mono text-xs text-primary/50">{number}</p>
+      <p className="mb-3 font-mono text-xs text-primary/75">{number}</p>
       <h2 className="mb-2 font-heading text-3xl font-semibold uppercase tracking-tight sm:text-4xl">{title}</h2>
       <p className="eyebrow text-muted-foreground">{subtitle}</p>
     </div>
@@ -414,7 +414,7 @@ function ColdStartTier({
         <p className="mb-1 font-mono text-xs text-primary">{stage}</p>
         <p className="mb-2 font-heading text-lg font-semibold">{label}</p>
         <p className="mb-2 text-sm leading-relaxed text-muted-foreground">{description}</p>
-        <p className="font-mono text-xs text-muted-foreground/70">{blend}</p>
+        <p className="font-mono text-xs text-muted-foreground/80">{blend}</p>
       </div>
     </div>
   );

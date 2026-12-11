@@ -33,7 +33,7 @@ describe("ProductPage", () => {
     expect(tiles.getByText("Opened a title").nextElementSibling).toHaveTextContent("45%");
     expect(tiles.getByText("Discovery rate").nextElementSibling).toHaveTextContent("12%");
     expect(tiles.getByText("Zero-result searches").nextElementSibling).toHaveTextContent("8%");
-    expect(screen.getByText("Taste profile")).toBeInTheDocument();
+    expect(screen.getByText("Home, taste matches")).toBeInTheDocument();
     expect(screen.getByText("Search results")).toBeInTheDocument();
     expect(screen.getByText(/today so far: 5 visitors, 1 discovery\./i)).toBeInTheDocument();
     expect(screen.getByText(/automated traffic left out: 25% of events\.$/i)).toBeInTheDocument();

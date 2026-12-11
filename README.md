@@ -115,7 +115,7 @@ Before starting the frontend, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SU
 | Path | What it is |
 |------|------------|
 | [`backend/`](backend/README.md) | Go API: hybrid search, the assistant agent, the recommendation pipeline, middleware |
-| [`frontend/`](frontend/README.md) | Next.js app, motion system (Lenis, GSAP, Vanta), assistant UI |
+| [`frontend/`](frontend/README.md) | Next.js app, taste-profile home, motion system (Lenis, GSAP), assistant UI |
 | [`ranker/`](ranker/README.md) | FastAPI ranking service with LightGBM LambdaMART |
 | [`eval/`](eval/README.md) | Ranker eval (Python) and retrieval and agent evals (`eval/ai`, TypeScript) |
 | [`scripts/`](scripts/README.md) | TMDB seeder (Go) and detail backfill (TypeScript) |

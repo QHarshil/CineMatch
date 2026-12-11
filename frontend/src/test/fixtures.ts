@@ -45,7 +45,7 @@ export const SNAPSHOT: ProductSnapshot = {
   },
   search: { searches: 80, zeroResultRate: 0.075 },
   surfaces: [
-    { surface: "taste", opens: 30 },
+    { surface: "home:taste-picks", opens: 30 },
     { surface: "browse:search", opens: 12 },
   ],
   automatedShare: 0.25,

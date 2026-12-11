@@ -52,7 +52,7 @@ key only by `scripts/`.
 
 | Route | Rendering | Description |
 |-------|-----------|-------------|
-| `/` | ISR (1 h) + client | Landing: Vanta hero with a prompt that hands off to the assistant, a live `/discover` terminal, a scroll story of one agent run, measured eval results, and catalog rows |
+| `/` | ISR (1 h) + client | Taste picker: choose up to five of 12 well-rated films and series. The page names the genres and era they share and recommends nearby titles, each labeled with the pick it came from. Neighbor lists ship with the page, and picks and saves stay in localStorage, so picking makes no API call. Below: a live `/discover` terminal, a scroll story of one agent run, measured eval results, and the production grid |
 | `/assistant` | static + client | The grounded assistant: streamed tool steps, pick cards with a confidence meter and like/dislike, answer chips when it asks a question, a "What I know" panel of learned preferences, and a sticky agent trace with the audit run ID. Guest sign-in for visitors, behind Turnstile when a site key is set |
 | `/browse` | ISR (1 h) + client | Genre chips, sort dropdown (popular/top-rated/newest/A-Z), 30-per-page pagination. The first page is prerendered |
 | `/browse?q=term` | client | Natural-language results from `/discover` (hybrid retrieval), labeled with how they matched |
@@ -75,10 +75,11 @@ Movie cards and the detail page show a Film/TV badge from each title's
 
 ## Design
 
-A light editorial look: white canvas, pale-blue washed sections, hairline-grid
-framing, Fraunces and Newsreader serifs, and JetBrains Mono for data and
-terminals. Tokens live in `src/app/globals.css` (Tailwind v4 `@theme`), on top
-of shadcn/ui (Base UI) primitives and Lucide icons.
+A dark editorial look: near-black canvas, slightly lighter section washes,
+hairline-grid framing, Fraunces and Newsreader serifs, periwinkle for actions,
+and JetBrains Mono for data and terminals. Tokens live in `src/app/globals.css`
+(Tailwind v4 `@theme`), on top of shadcn/ui (Base UI) primitives and Lucide
+icons.
 
 ## Motion
 
@@ -91,14 +92,11 @@ which animates only their offset, so the text counts toward LCP at first paint.
 - **Lenis** (`smooth-scroll.tsx`) smooths page scroll on GSAP's ticker, so
   ScrollTrigger reads the position Lenis renders. Nested scroll areas opt out
   with `data-lenis-prevent`.
-- **GSAP**: `Reveal`, `SplitHeading` (SplitText line reveal), `CountUp`,
-  `ScrambleCycle` (ScrambleTextPlugin), and the pinned assistant story on the
-  landing page.
+- **GSAP**: `Reveal`, `SplitHeading` (SplitText line reveal), `CountUp`, and
+  the pinned assistant story on the landing page.
 - **React Bits**: `SplitHeading` and `SpotlightCard` are adapted from React
   Bits. The spotlight writes pointer position to CSS variables, so the mouse
   never triggers a re-render.
-- **Vanta** (`vanta-net.tsx`): the hero's NET effect. Vanta and three.js r134
-  load on demand, render only while visible, and stay off below 768px.
 
 ## Assistant client
 
@@ -131,7 +129,7 @@ Privacy Control or Do Not Track, or after "Stop counting me" on `/product`.
 Interaction and rating writes then carry `X-No-Count: 1`, and the Worker skips
 them (`src/lib/counting.ts`).
 `src/components/page-view-tracker.tsx` counts a view per route, with IDs
-replaced by `[id]`. Lists pass a `surface` such as `home:trending` to
+replaced by `[id]`. Lists pass a `surface` such as `title:similar` to
 `MovieCard`, so an open records where it came from and at which position. The
 event names and fields are in `docs/product/tracking-plan.md`.
 

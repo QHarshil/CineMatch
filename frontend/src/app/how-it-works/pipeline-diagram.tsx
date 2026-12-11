@@ -55,7 +55,7 @@ function DataLabel({ text, delay, revealed }: { text: string; delay: string; rev
     <div
       className="mt-5 flex items-center self-start transition-all duration-500 ease-out"
       style={{
-        opacity: revealed ? 0.7 : 0,
+        opacity: revealed ? 1 : 0,
         transitionDelay: delay,
       }}
     >

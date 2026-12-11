@@ -2,7 +2,6 @@ import Image from "next/image";
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readCatalog } from "@/lib/supabase-public";
-import { LandingHero } from "@/components/landing/hero";
 import { AssistantStory } from "@/components/landing/assistant-story";
 import { MetricsBand, type Metric } from "@/components/landing/metrics-band";
 import { ProductionGrid } from "@/components/landing/production-grid";
@@ -10,9 +9,10 @@ import { DemoTerminal } from "@/components/landing/demo-terminal";
 import { SmoothScroll } from "@/components/motion/smooth-scroll";
 import { SplitHeading } from "@/components/motion/split-heading";
 import { AGENT_EVAL, RANKER_EVAL, SEARCH_EVAL } from "@/lib/eval-results";
-import { ScrollRow } from "@/components/scroll-row";
-import { catalogCounts, newestTitles, popularTitles, wellRatedTitles } from "@/lib/catalog";
+import { catalogCounts, discoveryPool, similarTitles } from "@/lib/catalog";
+import { tasteSeeds, toPickCard, type Neighbor } from "@/lib/picks";
 import { tmdbImage } from "@/lib/tmdb-image";
+import { TasteBuilder } from "./taste-builder";
 
 export const revalidate = 3600;
 
@@ -58,42 +58,49 @@ const METRICS: Metric[] = [
   },
 ];
 
+const SEED_COUNT = 12;
+const NEIGHBORS_PER_SEED = 20;
+
+// Neighbors come from the stored similarity table when the page regenerates,
+// at most hourly, so the browser turns picks into recommendations without a request.
 async function fetchHomeData(db: SupabaseClient) {
-  const [trending, topRated, newReleases, counts] = await Promise.all([
-    popularTitles(db),
-    wellRatedTitles(db),
-    newestTitles(db),
-    catalogCounts(db),
-  ]);
-  return { trending, topRated, newReleases, movieCount: counts.movies, seriesCount: counts.series };
+  const [pool, counts] = await Promise.all([discoveryPool(db), catalogCounts(db)]);
+  const seeds = tasteSeeds(
+    pool.flatMap((title) => toPickCard(title) ?? []),
+    SEED_COUNT,
+  );
+  const lists = await Promise.all(seeds.map((seed) => similarTitles(db, seed.id, NEIGHBORS_PER_SEED)));
+  const neighbors: Record<string, Neighbor[]> = {};
+  seeds.forEach((seed, index) => {
+    neighbors[seed.id] = (lists[index] ?? []).flatMap(({ id, title, poster_path, genres, similarity }) =>
+      poster_path ? [{ id, title, poster_path, genres, similarity }] : [],
+    );
+  });
+  const featured = pool.find((title) => title.backdrop_path && title.vote_average >= 7) ?? null;
+  return {
+    seeds,
+    neighbors,
+    backdrop: featured?.backdrop_path ?? null,
+    catalogSize: counts.movies + counts.series,
+  };
 }
 
 const NO_CATALOG: Awaited<ReturnType<typeof fetchHomeData>> = {
-  trending: [],
-  topRated: [],
-  newReleases: [],
-  movieCount: 0,
-  seriesCount: 0,
+  seeds: [],
+  neighbors: {},
+  backdrop: null,
+  catalogSize: 0,
 };
 
 export default async function HomePage() {
-  const { trending, topRated, newReleases, movieCount, seriesCount } = await readCatalog(fetchHomeData, NO_CATALOG);
-
-  const featured =
-    trending.find((m) => m.backdrop_path && m.vote_average >= 7) ??
-    trending.find((m) => m.backdrop_path) ??
-    trending[0] ??
-    null;
-
-  const backdropUrl = featured?.backdrop_path ? tmdbImage(featured.backdrop_path) : null;
-
-  const hasCatalog = trending.length > 0 || topRated.length > 0 || newReleases.length > 0;
+  const { seeds, neighbors, backdrop, catalogSize } = await readCatalog(fetchHomeData, NO_CATALOG);
+  const backdropUrl = backdrop ? tmdbImage(backdrop) : null;
 
   // Smooth scrolling and GSAP load with the landing page only.
   return (
     <SmoothScroll>
       <div className="mx-auto max-w-6xl border-x border-border">
-        <LandingHero catalogSize={movieCount + seriesCount} />
+        <TasteBuilder seeds={seeds} neighbors={neighbors} />
 
         <section className="halftone border-t border-border bg-wash">
           <div className="relative z-10 px-6 pt-12 lg:px-8">
@@ -101,7 +108,7 @@ export default async function HomePage() {
           </div>
           <div className="relative z-10 mt-6 grid border-t border-border lg:grid-cols-2">
             <div className="border-b border-border p-6 lg:border-b-0 lg:border-r lg:p-8">
-              <DemoTerminal catalogSize={movieCount + seriesCount} />
+              <DemoTerminal catalogSize={catalogSize} />
             </div>
             <div className="duotone relative min-h-[300px]">
               {backdropUrl && (
@@ -153,30 +160,13 @@ export default async function HomePage() {
           <ProductionGrid />
         </section>
 
-        {hasCatalog && (
-          <section className="border-t border-border px-6 py-14 lg:px-8">
-            <p className="eyebrow text-primary">The catalog</p>
-            <div className="mt-8 space-y-12">
-              {trending.length > 0 && (
-                <ScrollRow title="Trending Now" movies={trending} seeAllHref="/browse" surface="home:trending" />
-              )}
-              {topRated.length > 0 && (
-                <ScrollRow title="Top Rated" movies={topRated} seeAllHref="/browse" surface="home:top-rated" />
-              )}
-              {newReleases.length > 0 && (
-                <ScrollRow title="New Releases" movies={newReleases} seeAllHref="/browse" surface="home:new" />
-              )}
-            </div>
-          </section>
-        )}
-
         <section className="halftone border-t border-border bg-wash">
           <div className="relative z-10 flex flex-col items-center px-6 py-20 text-center">
             <h2 className="max-w-2xl font-heading text-3xl font-semibold uppercase tracking-tight text-foreground sm:text-4xl">
               Find your next favorite.
             </h2>
             <p className="mt-3 max-w-md font-serif text-lg text-muted-foreground">
-              One tap to sign in, no passwords. Your taste profile builds as you go.
+              One tap to sign in, no passwords. Each like or watch updates your For You feed.
             </p>
             <Link
               href="/login"

@@ -99,7 +99,8 @@ const SURFACE_NAMES: Record<string, string> = {
   "browse:catalog": "Browse",
   "search-bar": "Search suggestions",
   assistant: "Assistant picks",
-  taste: "Taste profile",
+  "home:taste-picks": "Home, taste matches",
+  "home:saved": "Home, saved for later",
 };
 
 export function surfaceName(surface: string): string {

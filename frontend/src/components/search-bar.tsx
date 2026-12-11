@@ -112,7 +112,7 @@ export function SearchBar({ initialQuery = "", variant = "inline" }: SearchBarPr
               // Delay blur so click on dropdown registers
               setTimeout(() => setFocused(false), 200);
             }}
-            className={`rounded-none border-border bg-surface pl-10 text-foreground placeholder:text-muted-foreground ${inputHeight}`}
+            className={`rounded-none border-input bg-surface pl-10 text-foreground placeholder:text-muted-foreground ${inputHeight}`}
           />
         </div>
       </form>

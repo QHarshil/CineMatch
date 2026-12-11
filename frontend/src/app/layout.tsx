@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Fraunces, Newsreader, Inter, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
 import { Header } from "@/components/header";
@@ -44,6 +44,12 @@ export const metadata: Metadata = {
   },
   description:
     "A film and TV recommender with a grounded AI assistant: hybrid search over the catalog, pgvector retrieval, and a LambdaMART re-ranker.",
+};
+
+// Matches --background so the mobile browser bar blends with the page.
+export const viewport: Viewport = {
+  themeColor: "#0d0f14",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({

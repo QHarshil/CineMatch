@@ -7,15 +7,19 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
 
-  /* Pale-blue section washes (the lower half of the editorial layout). */
+  /* Section backgrounds a step lighter than the canvas. */
   --color-wash: var(--wash);
   --color-wash-deep: var(--wash-deep);
 
-  /* Cornflower blue is the working color; amber marks match scores only. */
+  /* Periwinkle is the working color; amber marks numbers in code panels and warnings. */
   --color-brand: var(--brand);
   --color-brand-cyan: var(--brand-cyan);
   --color-brand-violet: var(--brand-violet);
   --color-amber: var(--amber);
+
+  /* Chart series: the accent for the measure, a gray for context. */
+  --color-chart-accent: var(--chart-accent);
+  --color-chart-context: var(--chart-context);
 
   /* Star ratings. */
   --color-gold: var(--gold);
@@ -54,53 +58,61 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Atlas design system: white canvas, hairline grid borders, serif display
-   and body type, monospace for code, cornflower blue, and a blue duotone for
-   stills. */
+/* Atlas, night edition: near-black canvas, warm off-white serif type, hairline
+   grid borders, monospace labels, periwinkle for actions, amber for numbers and warnings. */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  --background: #ffffff;
-  --foreground: #1b2440;
+  --background: #0d0f14;
+  --foreground: #ebe7df;
 
-  --wash: #e9f0ff;
-  --wash-deep: #dde7fc;
+  --wash: #11151d;
+  --wash-deep: #161b26;
 
-  --surface: #ffffff;
-  --surface-hover: #f1f5ff;
+  --surface: #141821;
+  --surface-hover: #1a1f2b;
 
-  --card: #ffffff;
-  --card-foreground: #1b2440;
-  --popover: #ffffff;
-  --popover-foreground: #1b2440;
+  --card: #141821;
+  --card-foreground: #ebe7df;
+  --popover: #141821;
+  --popover-foreground: #ebe7df;
 
-  --primary: #2f54ff;
-  --primary-foreground: #ffffff;
-  --secondary: #eaf0ff;
-  --secondary-foreground: #243a7a;
-  --muted: #eef2fb;
-  --muted-foreground: #5b6a8f;
-  --accent: #e6edff;
-  --accent-foreground: #1b3a8a;
-  --destructive: #d6453c;
-  --border: #d2ddf2;
-  --input: #d2ddf2;
-  --ring: #2f54ff;
+  --primary: #8ea4ff;
+  --primary-foreground: #0d0f14;
+  --secondary: #1a2033;
+  --secondary-foreground: #c9d3ff;
+  --muted: #171b25;
+  --muted-foreground: #9ba3b4;
+  --accent: #1b2238;
+  --accent-foreground: #d4dcff;
+  --destructive: #ff6b5e;
+  --border: #262c3a;
+  /* Control outlines carry meaning, so they keep 3:1 on every surface. */
+  --input: #6b7387;
+  --ring: #8ea4ff;
 
-  --brand: #2f54ff;
-  --brand-cyan: #38b6ff;
-  --brand-violet: #6a7bff;
-  --amber: #f5a623;
+  --brand: #8ea4ff;
+  --brand-cyan: #5cc8ff;
+  --brand-violet: #a99bff;
+  --amber: #f5b041;
 
-  --gold: #c8860b;
-  --gold-dim: #9a6a08;
+  --gold: #e0a43a;
+  --gold-dim: #b8832a;
+
+  /* On --background the accent is 7.0:1 and the context gray 3.3:1. */
+  --chart-accent: #7f96fa;
+  --chart-context: #5d6578;
 
   --radius: 0.25rem;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   body {
     @apply bg-background text-foreground;
@@ -120,7 +132,7 @@
   font-size: 0.72rem;
 }
 
-/* Fine halftone grain laid over the pale-blue washes (print-like texture). */
+/* Fine halftone grain laid over the section washes (print-like texture). */
 .halftone {
   position: relative;
 }
@@ -132,15 +144,15 @@
   pointer-events: none;
   background-image: radial-gradient(color-mix(in oklab, var(--primary) 26%, transparent) 0.5px, transparent 0.7px);
   background-size: 4px 4px;
-  opacity: 0.4;
-  mix-blend-mode: multiply;
+  opacity: 0.25;
+  mix-blend-mode: screen;
 }
 
 /* Blue duotone wrapper for cinematic stills. The image itself takes
    `grayscale mix-blend-luminosity` so its luminance maps onto this blue. */
 .duotone {
   position: relative;
-  background-color: var(--primary);
+  background-color: color-mix(in oklab, var(--primary) 45%, var(--background));
   overflow: hidden;
 }
 .duotone::after {

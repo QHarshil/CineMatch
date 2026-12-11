@@ -75,10 +75,11 @@ Movie cards and the detail page show a Film/TV badge from each title's
 
 ## Design
 
-A light editorial look: white canvas, pale-blue washed sections, hairline-grid
-framing, Fraunces and Newsreader serifs, and JetBrains Mono for data and
-terminals. Tokens live in `src/app/globals.css` (Tailwind v4 `@theme`), on top
-of shadcn/ui (Base UI) primitives and Lucide icons.
+A dark editorial look: near-black canvas, slightly lighter section washes,
+hairline-grid framing, Fraunces and Newsreader serifs, periwinkle for actions,
+and JetBrains Mono for data and terminals. Tokens live in `src/app/globals.css`
+(Tailwind v4 `@theme`), on top of shadcn/ui (Base UI) primitives and Lucide
+icons.
 
 ## Motion
 

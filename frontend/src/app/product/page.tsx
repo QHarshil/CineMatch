@@ -176,10 +176,10 @@ function Dashboard({ snapshot }: { snapshot: ProductSnapshot }) {
           </h2>
           <div className="flex gap-4 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="h-0.5 w-4 bg-primary" /> Discoveries
+              <span aria-hidden="true" className="h-0.5 w-4 bg-chart-accent" /> Discoveries
             </span>
             <span className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="h-0.5 w-4 bg-muted-foreground" /> Visitors
+              <span aria-hidden="true" className="h-0.5 w-4 bg-chart-context" /> Visitors
             </span>
           </div>
         </div>
@@ -230,7 +230,7 @@ function Dashboard({ snapshot }: { snapshot: ProductSnapshot }) {
                 <span className="truncate text-foreground">{surfaceName(s.surface)}</span>
                 <span className="flex items-center gap-2">
                   <span
-                    className="h-3 rounded-r-[4px] bg-primary"
+                    className="h-3 rounded-r-[4px] bg-chart-accent"
                     style={{ width: `${(s.opens / maxOpens) * 100}%` }}
                   />
                   <span className="shrink-0 tabular-nums text-muted-foreground">{s.opens.toLocaleString("en-US")}</span>

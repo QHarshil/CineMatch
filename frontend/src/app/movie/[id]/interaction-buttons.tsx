@@ -159,7 +159,7 @@ export function InteractionButtons({ movieId }: { movieId: string }) {
                 className="transition-colors duration-150"
               >
                 <Star
-                  className={`size-5 ${filled ? "fill-gold text-gold" : "text-muted-foreground/40 hover:text-gold/60"}`}
+                  className={`size-5 ${filled ? "fill-gold text-gold" : "text-muted-foreground/70 hover:text-gold/60"}`}
                   strokeWidth={1.5}
                 />
               </button>

@@ -107,7 +107,7 @@ export function LoginForm() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
-            className="h-12 rounded-none border-border bg-surface text-foreground placeholder:text-muted-foreground"
+            className="h-12 rounded-none border-input bg-surface text-foreground placeholder:text-muted-foreground"
           />
           <button
             type="submit"

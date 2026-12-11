@@ -13,12 +13,12 @@ interface Step {
 
 function Panel({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="border border-primary/40 bg-[#f3f7ff] ring-1 ring-inset ring-primary/10">
-      <div className="flex items-center gap-1.5 border-b border-primary/25 bg-white/60 px-4 py-2.5">
+    <div className="border border-primary/40 bg-surface ring-1 ring-inset ring-primary/10">
+      <div className="flex items-center gap-1.5 border-b border-primary/25 bg-wash px-4 py-2.5">
         <span className="size-2 rounded-full bg-primary/70" />
         <span className="size-2 rounded-full bg-primary/40" />
         <span className="size-2 rounded-full bg-primary/20" />
-        <span className="ml-2 font-mono text-[11px] uppercase tracking-[0.18em] text-primary/70">{label}</span>
+        <span className="ml-2 font-mono text-[11px] uppercase tracking-[0.18em] text-primary/80">{label}</span>
       </div>
       <div className="p-5 font-mono text-[13px] leading-6 text-foreground">{children}</div>
     </div>
@@ -43,16 +43,16 @@ const STEPS: Step[] = [
           <span className="text-primary">search_catalog</span>({"{"}
         </p>
         <p className="pl-4">
-          query: <span className="text-[#0f766e]">&quot;tense thriller&quot;</span>,
+          query: <span className="text-brand-cyan">&quot;tense thriller&quot;</span>,
         </p>
         <p className="pl-4">
-          media_type: <span className="text-[#0f766e]">&quot;tv&quot;</span>,
+          media_type: <span className="text-brand-cyan">&quot;tv&quot;</span>,
         </p>
         <p className="pl-4">
-          language: <span className="text-[#0f766e]">&quot;ko&quot;</span>,
+          language: <span className="text-brand-cyan">&quot;ko&quot;</span>,
         </p>
         <p className="pl-4">
-          max_runtime: <span className="text-[#9a6308]">60</span>
+          max_runtime: <span className="text-amber">60</span>
         </p>
         <p>{"})"}</p>
       </Panel>

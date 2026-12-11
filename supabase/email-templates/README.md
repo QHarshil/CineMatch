@@ -1,9 +1,10 @@
 # CineMatch auth email templates
 
-Branded email templates for Supabase Auth, matching the Atlas frontend theme
-(white canvas, hairline frame, cornflower blue `#2f54ff`, Georgia serif with a
-Courier mono accent). Email clients strip `<link>` fonts and most CSS, so these
-use table layout, fully inline styles, and web-safe fonts only.
+Branded email templates for Supabase Auth: white canvas, hairline frame,
+cornflower blue `#2f54ff`, Georgia serif with a Courier mono accent. They stay
+light while the site is dark, and keep `#2f54ff` because the site's periwinkle
+is 2.4:1 on white. Email clients strip `<link>` fonts and most CSS, so these use table layout, fully
+inline styles, and web-safe fonts only.
 
 ## magic-link.html
 

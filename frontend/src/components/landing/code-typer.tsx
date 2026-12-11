@@ -21,17 +21,17 @@ interface CodeTyperProps {
   speed?: number;
 }
 
-// Near-monochrome blue; amber marks scores and teal marks string literals.
+// Near-monochrome blue; amber marks numbers and scores, cyan marks string literals.
 const TOKEN_COLOR: Record<TokenKind, string> = {
   plain: "text-foreground",
   keyword: "text-primary",
   fn: "text-primary",
   prop: "text-foreground",
-  string: "text-[#0f766e]",
+  string: "text-brand-cyan",
   comment: "text-muted-foreground italic",
-  num: "text-[#9a6308]",
+  num: "text-amber",
   punct: "text-muted-foreground",
-  match: "text-[#9a6308] font-medium",
+  match: "text-amber font-medium",
 };
 
 function lineLength(line: CodeLine): number {
@@ -56,17 +56,17 @@ export function CodeTyper({ filename, lines, result, className, speed = 28 }: Co
   return (
     <div
       ref={ref}
-      className={`overflow-hidden border border-primary/40 bg-[#f3f7ff] ring-1 ring-inset ring-primary/10 ${className ?? ""}`}
+      className={`overflow-hidden border border-primary/40 bg-surface ring-1 ring-inset ring-primary/10 ${className ?? ""}`}
     >
       {/* Full source for assistive tech and no-JS, since the visible code is
           revealed character by character only after hydration. */}
       <pre className="sr-only">{result ? `${fullText}\n${result}` : fullText}</pre>
 
-      <div className="flex items-center gap-1.5 border-b border-primary/25 bg-white/60 px-4 py-2.5">
+      <div className="flex items-center gap-1.5 border-b border-primary/25 bg-wash px-4 py-2.5">
         <span className="size-2 rounded-full bg-primary/70" />
         <span className="size-2 rounded-full bg-primary/40" />
         <span className="size-2 rounded-full bg-primary/20" />
-        <span className="ml-2 font-mono text-[11px] uppercase tracking-[0.18em] text-primary/70">{filename}</span>
+        <span className="ml-2 font-mono text-[11px] uppercase tracking-[0.18em] text-primary/80">{filename}</span>
       </div>
 
       <div className="px-4 py-4 font-mono text-[13px] leading-6 text-foreground sm:text-sm">
@@ -74,7 +74,7 @@ export function CodeTyper({ filename, lines, result, className, speed = 28 }: Co
           let offset = starts[lineIndex];
           return (
             <div key={lineIndex} className="flex min-h-6 gap-4">
-              <span className="w-4 shrink-0 select-none text-right text-primary/35">{lineIndex + 1}</span>
+              <span className="w-4 shrink-0 select-none text-right text-muted-foreground/80">{lineIndex + 1}</span>
               <code className="whitespace-pre-wrap break-words">
                 {line.map((token, tokenIndex) => {
                   const start = offset;
@@ -95,7 +95,7 @@ export function CodeTyper({ filename, lines, result, className, speed = 28 }: Co
 
       {result && (
         <div
-          className="flex items-center gap-2 border-t border-primary/20 bg-white/40 px-4 py-3 font-mono text-xs text-primary transition-opacity duration-500"
+          className="flex items-center gap-2 border-t border-primary/20 bg-wash/60 px-4 py-3 font-mono text-xs text-primary transition-opacity duration-500"
           style={{ opacity: done ? 1 : 0 }}
         >
           <span className="size-1.5 bg-primary" />

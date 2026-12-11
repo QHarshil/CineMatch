@@ -111,11 +111,11 @@ export function DailyTrendChart({ days }: { days: DayCount[] }) {
             </text>
           ))}
 
-        <path d={wash} className="fill-primary" fillOpacity={0.1} />
+        <path d={wash} className="fill-chart-accent" fillOpacity={0.12} />
         <path
           d={line("visitors")}
           fill="none"
-          className="stroke-muted-foreground"
+          className="stroke-chart-context"
           strokeWidth={2}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -123,7 +123,7 @@ export function DailyTrendChart({ days }: { days: DayCount[] }) {
         <path
           d={line("discoverers")}
           fill="none"
-          className="stroke-primary"
+          className="stroke-chart-accent"
           strokeWidth={2}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -135,14 +135,14 @@ export function DailyTrendChart({ days }: { days: DayCount[] }) {
               cx={x(lastIndex)}
               cy={y(last.visitors)}
               r={4}
-              className="fill-muted-foreground stroke-background"
+              className="fill-chart-context stroke-background"
               strokeWidth={2}
             />
             <circle
               cx={x(lastIndex)}
               cy={y(last.discoverers)}
               r={4}
-              className="fill-primary stroke-background"
+              className="fill-chart-accent stroke-background"
               strokeWidth={2}
             />
           </>
@@ -198,12 +198,12 @@ export function DailyTrendChart({ days }: { days: DayCount[] }) {
         >
           <p className="text-muted-foreground">{shortDay(hovered.day)}</p>
           <p className="mt-1 flex items-center gap-2">
-            <span aria-hidden="true" className="h-0.5 w-3 bg-primary" />
+            <span aria-hidden="true" className="h-0.5 w-3 bg-chart-accent" />
             <span className="font-semibold text-foreground">{hovered.discoverers.toLocaleString("en-US")}</span>
             <span className="text-muted-foreground">discoveries</span>
           </p>
           <p className="flex items-center gap-2">
-            <span aria-hidden="true" className="h-0.5 w-3 bg-muted-foreground" />
+            <span aria-hidden="true" className="h-0.5 w-3 bg-chart-context" />
             <span className="font-semibold text-foreground">{hovered.visitors.toLocaleString("en-US")}</span>
             <span className="text-muted-foreground">visitors</span>
           </p>

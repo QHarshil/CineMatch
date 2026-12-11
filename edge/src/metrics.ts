@@ -76,7 +76,8 @@ export interface ProductSnapshot {
   automatedShare: number | null;
 }
 
-const DISCOVERY = `(blob9 = '${API_SOURCE}' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= ${MIN_DISCOVERY_RATING})))`;
+// Analytics SQL rejects parentheses nested three deep, so this has no outer pair. Only AND it into a WHERE clause.
+const DISCOVERY = `blob9 = '${API_SOURCE}' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= ${MIN_DISCOVERY_RATING}))`;
 const PEOPLE = "blob5 = '' AND index1 != ''";
 
 // count() and countIf() are weighted for sampling by the API. count(DISTINCT) is

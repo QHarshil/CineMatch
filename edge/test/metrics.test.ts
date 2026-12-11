@@ -137,6 +137,18 @@ describe("buildProductSnapshot", () => {
     expect(query).not.toMatch(/count\((?!\)|DISTINCT )/);
   });
 
+  // Analytics SQL fails with "recursion limit exceeded" when parentheses nest three deep.
+  it.each(Object.entries(SNAPSHOT_QUERIES))("%s nests parentheses at most two deep", (_name, query) => {
+    let depth = 0;
+    let deepest = 0;
+    for (const char of query.replace(/'[^']*'/g, "''")) {
+      if (char === "(") deepest = Math.max(deepest, ++depth);
+      if (char === ")") depth--;
+    }
+    expect(depth).toBe(0);
+    expect(deepest).toBeLessThanOrEqual(2);
+  });
+
   it("keeps automated traffic, today and the wrong events out of each count", () => {
     const { DAILY_VISITORS, DAILY_DISCOVERERS, WEEK_OPENERS, WEEK_HEALTH, WEEK_SURFACES } = SNAPSHOT_QUERIES;
     for (const query of [DAILY_VISITORS, DAILY_DISCOVERERS, WEEK_OPENERS]) {
@@ -149,9 +161,7 @@ describe("buildProductSnapshot", () => {
     expect(DAILY_VISITORS).toContain("AND blob9 != 'api'");
     expect(DAILY_DISCOVERERS).toContain("GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')");
     expect(WEEK_SURFACES).toContain("GROUP BY blob2");
-    expect(DAILY_DISCOVERERS).toContain(
-      "AND (blob9 = 'api' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= 7)))",
-    );
+    expect(DAILY_DISCOVERERS).toContain("AND blob9 = 'api' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= 7))");
     expect(WEEK_OPENERS).toContain("blob1 = 'open'");
     expect(WEEK_HEALTH).toContain("countIf(blob1 = 'search' AND blob5 = '' AND double2 = 0) AS zero_result_searches");
     expect(WEEK_HEALTH).toContain("countIf(blob5 != '') AS automated_events");

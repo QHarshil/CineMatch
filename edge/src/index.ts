@@ -11,6 +11,7 @@ import {
 import { rateLimitSubject } from "./clientip";
 import { applyEdgeCors, parseAllowedOrigins, preflightResponse } from "./cors";
 import { fetchOriginIdToken } from "./idtoken";
+import { ASSISTANT_RESTRICTED_MESSAGE, KEYWORD_ONLY_HEADER, geminiRestricted } from "./region";
 import { rateTierFor, resolveRoute, type CachePolicy, type RateTier, type ResolvedRoute } from "./routes";
 
 // Matches MaxBodySize(10 * 1024) in backend/main.go.
@@ -38,6 +39,8 @@ interface EdgeRequest {
   allowedOrigins: ReadonlySet<string>;
   clientIp: string | null;
   env: Env;
+  /** Search without Gemini: the visitor is in a country its free tier may not serve. */
+  keywordOnly: boolean;
 }
 
 export default {
@@ -55,6 +58,11 @@ export default {
       return edgeError(request, allowedOrigins, 405, "method not allowed", { Allow: allow });
     }
 
+    const restricted = geminiRestricted(request.cf?.country);
+    if (restricted && route.path === "/assistant") {
+      return edgeError(request, allowedOrigins, 451, ASSISTANT_RESTRICTED_MESSAGE);
+    }
+
     const clientIp = request.headers.get("CF-Connecting-IP");
     const subject = clientIp ? rateLimitSubject(clientIp) : "unknown";
     const { success } = await env[RATE_LIMITERS[tier]].limit({ key: `${tier}:${subject}` });
@@ -65,7 +73,8 @@ export default {
     const body = await readCappedBody(request);
     if (body === BODY_TOO_LARGE) return edgeError(request, allowedOrigins, 413, "request body too large");
 
-    const edge: EdgeRequest = { request, url, route, allowedOrigins, clientIp, env };
+    const keywordOnly = restricted && route.path === "/discover";
+    const edge: EdgeRequest = { request, url, route, allowedOrigins, clientIp, env, keywordOnly };
     if (route.cache && request.method === "GET" && !carriesCredentials(request.headers)) {
       return serveCacheable(edge, route.cache, ctx);
     }
@@ -80,7 +89,10 @@ async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: Execu
   const { request, url, route, allowedOrigins } = edge;
   const query = normalizedQuery(url.searchParams, policy.params);
   const search = query ? `?${query}` : "";
-  const cacheKey = `${url.origin}${route.path}${search}`;
+  // Keyword-only results are stored apart, so Gemini-ranked results never
+  // reach a restricted visitor from the cache, and the reverse.
+  const keyPrefix = edge.keywordOnly ? "/keyword-only" : "";
+  const cacheKey = `${url.origin}${keyPrefix}${route.path}${search}`;
   const requestOrigin = request.headers.get("Origin");
   const now = Date.now();
 
@@ -166,7 +178,7 @@ async function spendOriginBudget(edge: EdgeRequest): Promise<Response | null> {
  * Returns null when the origin or the token endpoint cannot be reached.
  */
 async function fetchOrigin(edge: EdgeRequest, pathAndQuery: string, body: Uint8Array | null): Promise<Response | null> {
-  const { request, route, clientIp, env } = edge;
+  const { request, route, clientIp, env, keywordOnly } = edge;
   try {
     const origin = new URL(env.BACKEND_URL).origin;
     const token = await fetchOriginIdToken(env.GCP_SA_KEY, origin);
@@ -176,6 +188,8 @@ async function fetchOrigin(edge: EdgeRequest, pathAndQuery: string, body: Uint8A
     headers.delete("Host");
     headers.delete("X-Client-IP");
     if (clientIp) headers.set("X-Client-IP", clientIp);
+    headers.delete(KEYWORD_ONLY_HEADER);
+    if (keywordOnly) headers.set(KEYWORD_ONLY_HEADER, "1");
     headers.set("X-Serverless-Authorization", `Bearer ${token}`);
 
     // The body is returned unread, so text/event-stream from /assistant

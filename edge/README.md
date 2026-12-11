@@ -70,6 +70,10 @@ Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/search` and `/discover
 - **CORS on hits.** Stored copies drop `Access-Control-*` and `Vary`, and the Worker rebuilds them for each requesting origin.
 - `x-edge-cache: HIT` or `MISS` marks every cacheable request.
 
+## Gemini region gate
+
+Gemini's unpaid tier may not serve users in the European Economic Area, Switzerland or the United Kingdom. For a visitor whose `request.cf.country` is one of those (`src/region.ts`), POST `/assistant` gets a 451 with a message the assistant page shows, and `/discover` reaches the backend with `X-Keyword-Only: 1`, so the query is matched by keywords and title without an embedding. Those keyword-only results are cached under their own key. The Worker drops `X-Keyword-Only` from every client request.
+
 ## Origin budget
 
 The rate limits are per IP and per Cloudflare location, so enough IPs could still send more than Cloud Run's free CPU allowance (about 6,000 vCPU-seconds a day) can serve. `ORIGIN_DAILY_BUDGET` (default 8000) caps the requests forwarded to Cloud Run per UTC day across every location and IP. Cache hits, preflights and edge errors do not count.

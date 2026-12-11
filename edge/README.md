@@ -151,4 +151,4 @@ npx wrangler deploy \
   --var ALLOWED_ORIGINS:https://<site origin>
 ```
 
-The first deploy applies the `v1` migration that creates the `OriginBudget` Durable Object class. `PRODUCT_KV` has no `id`, so the first deploy after it was added creates the namespace; Analytics Engine creates the dataset on the first write. Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.
+The first deploy applies the `v1` migration that creates the `OriginBudget` Durable Object class. Analytics Engine must be enabled once for the account in the Cloudflare dashboard, or the deploy fails with code 10089; it creates the dataset on the first write. Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.

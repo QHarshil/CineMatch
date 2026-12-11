@@ -63,9 +63,10 @@ dataset = "cinematch_events"
 binding = "ANALYTICS_SQL"
 
 # Daily visitor-hash salts and the hourly product snapshot. No id: the first
-# wrangler deploy creates the namespace and writes its id here.
+# Salts and the product snapshot.
 [[kv_namespaces]]
 binding = "PRODUCT_KV"
+id = "ca9335ee939b4e75b2aa259037684a75"
 
 # Rotates salts and rebuilds the product snapshot: 5 queries and at most 3
 # KV writes an hour.

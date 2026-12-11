@@ -96,7 +96,7 @@ Title search using Postgres ILIKE backed by a trigram GIN index. `q` is 1-200 ch
 
 **GET /discover?q=slow-burn+sci-fi&type=tv&limit=20**
 
-Natural-language search. The query is embedded with `gemini-embedding-001` (`RETRIEVAL_QUERY`, 1536 dimensions, L2-normalized; the catalog uses the same model with `RETRIEVAL_DOCUMENT`) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP.
+Natural-language search. The query is embedded with `gemini-embedding-001` (`RETRIEVAL_QUERY`, 1536 dimensions, L2-normalized; the catalog uses the same model with `RETRIEVAL_DOCUMENT`) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP. A request with `X-Keyword-Only: 1` skips the query embedding and reports `"retrieval": "keyword"`; the edge Worker sets it for visitors in countries Gemini's free tier may not serve.
 
 | Param | Validation |
 |-------|------------|
@@ -129,7 +129,7 @@ Natural-language search. The query is embedded with `gemini-embedding-001` (`RET
 }
 ```
 
-A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, a free-tier 429, or Gemini down or slower than 5 seconds), and `cached` when Supabase was unreachable and results come from the popular cache.
+A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, a free-tier 429, Gemini down or slower than 5 seconds, or `X-Keyword-Only: 1` from the Worker), and `cached` when Supabase was unreachable and results come from the popular cache.
 
 ### Authenticated (require `Authorization: Bearer <supabase-jwt>`)
 

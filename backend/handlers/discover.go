@@ -35,6 +35,9 @@ type discoverResponse struct {
 	Retrieval string         `json:"retrieval"`
 }
 
+// keywordOnlyHeader matches KEYWORD_ONLY_HEADER in edge/src/region.ts.
+const keywordOnlyHeader = "X-Keyword-Only"
+
 // DiscoverTitles handles GET /discover?q=...
 //
 // Natural-language search: "slow-burn sci-fi with a twist" or an exact title
@@ -62,7 +65,14 @@ func DiscoverTitles(titles TitleSearch, cache PopularCache) http.HandlerFunc {
 			return
 		}
 
-		result, err := titles.Search(r.Context(), q, limit, filters)
+		ctx := r.Context()
+		// The edge Worker sets this for visitors in countries Gemini's free
+		// tier may not serve, and drops it from client requests. Only the
+		// Worker can call this service.
+		if r.Header.Get(keywordOnlyHeader) == "1" {
+			ctx = search.WithoutQueryEmbedding(ctx)
+		}
+		result, err := titles.Search(ctx, q, limit, filters)
 		if err != nil {
 			slog.Warn("hybrid search failed, serving cached title matches", "error", err)
 			if cached := cache.Get(); cached != nil {

@@ -40,6 +40,19 @@ type Service struct {
 	embedder embed.Embedder
 }
 
+type keywordOnlyKey struct{}
+
+// WithoutQueryEmbedding marks a search to run keyword-only even when an
+// embedder is configured, so the query never reaches Gemini.
+func WithoutQueryEmbedding(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keywordOnlyKey{}, true)
+}
+
+func queryEmbeddingAllowed(ctx context.Context) bool {
+	keywordOnly, _ := ctx.Value(keywordOnlyKey{}).(bool)
+	return !keywordOnly
+}
+
 // NewService returns a search service. A nil embedder runs keyword-only.
 func NewService(store Store, embedder embed.Embedder) *Service {
 	return &Service{store: store, embedder: embedder}
@@ -50,7 +63,7 @@ func NewService(store Store, embedder embed.Embedder) *Service {
 func (s *Service) Search(ctx context.Context, q string, limit int, f db.SearchFilters) (Result, error) {
 	var vec []float32
 	retrieval, degraded := RetrievalKeyword, false
-	if s.embedder != nil {
+	if s.embedder != nil && queryEmbeddingAllowed(ctx) {
 		v, err := s.embedder.Embed(ctx, q)
 		switch {
 		case err == nil:

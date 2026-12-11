@@ -59,9 +59,10 @@ key only by `scripts/`.
 | `/movie/[id]` | SSG | Detail: TMDB backdrop, poster, ratings, genres, overview, interaction buttons, similar titles, fans also liked. Every title is prerendered at deploy and never regenerated, and an unknown ID gets the static 404, so new titles and catalog changes appear after the next deploy. A failed catalog read fails the page, which the build retries three times |
 | `/for-you` | static + client | Personalized recommendations (auth required): "Top Picks" with the nearest liked title and ranker factors under each, "Because you liked X", and popular rows. Signed-out visitors get demo taste profiles |
 | `/how-it-works` | ISR (1 h) + client | Technical deep-dive: pipeline diagram, live pgvector similarity demo, ranker eval, the AI layer with retrieval and agent eval tables, tech stack |
+| `/product` | ISR (30 min) | How CineMatch is doing: the weekly-discoveries north star, its inputs, a 28-day trend, where opened titles came from, metric definitions, and how visits are counted, with an opt-out. Reads the Worker's hourly `/metrics` snapshot |
 | `/search?q=term` | redirect | `next.config.ts` redirects to `/browse?q=term` |
 | `/login` | static + client | Supabase magic-link sign-in, 60-second resend cooldown, Turnstile check when a site key is set |
-| `/auth/callback` | route handler | Exchanges the magic-link code for a session; the only route that runs per request |
+| `/auth/callback` | route handler | Exchanges the magic-link code for a session and lands on `?next=` with `#signed-in`, which the page counts and removes; the only route that runs per request |
 
 Prerendered pages read the catalog through a cookie-free Supabase client
 (`src/lib/supabase-public.ts`) and never call the Go API at build or render
@@ -119,6 +120,18 @@ deletes and keeps to `POST /assistant/preferences/forget` and `/keep`. Labels
 for rows read from Supabase come from `src/lib/preferences.ts`, which must
 match `facetLabel` in `backend/assistant/preferences.go`. If the read fails,
 for example before migration 0017 is applied, the panel stays hidden.
+
+## Product events
+
+`src/lib/telemetry.ts` queues events in memory and sends them as one
+`text/plain` beacon to the Worker's `/events` when the page is hidden, after
+15 seconds without a new event, or at 20 events. No cookies and no storage,
+except the opt-out flag. Nothing is sent when the browser sends Global Privacy
+Control or Do Not Track, or after "Stop counting me" on `/product`.
+`src/components/page-view-tracker.tsx` counts a view per route, with IDs
+replaced by `[id]`. Lists pass a `surface` such as `home:trending` to
+`MovieCard`, so an open records where it came from and at which position. The
+event names and fields are in `docs/product/tracking-plan.md`.
 
 ## Client-side protections
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SNAPSHOT } from "@/test/fixtures";
-import { niceCeiling } from "./daily-trend-chart";
+import { DailyTrendChart, niceCeiling } from "./daily-trend-chart";
 
 const snapshotRef: { current: unknown } = { current: null };
 
@@ -52,7 +52,7 @@ describe("ProductPage", () => {
 
     expect(screen.getByText(/the first numbers appear after the next hourly refresh/i)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Definitions" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "How visits are counted" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How visits and discoveries are counted" })).toBeInTheDocument();
   });
 
   it("lets a visitor stop being counted", async () => {
@@ -73,6 +73,21 @@ describe("ProductPage", () => {
     expect(screen.getByText(/sends global privacy control or do not track, so it is not counted/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop counting me" })).not.toBeInTheDocument();
     Object.defineProperty(navigator, "globalPrivacyControl", { value: undefined, configurable: true });
+  });
+});
+
+describe("DailyTrendChart", () => {
+  it("scales the axis to whichever series is higher", () => {
+    const { container } = render(
+      <DailyTrendChart
+        days={[
+          { day: "2026-12-09", visitors: 3, discoverers: 1 },
+          { day: "2026-12-10", visitors: 4, discoverers: 6 },
+        ]}
+      />,
+    );
+    const ticks = [...container.querySelectorAll("text")].map((label) => label.textContent);
+    expect(ticks).toContain("10");
   });
 });
 

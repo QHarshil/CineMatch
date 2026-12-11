@@ -1,4 +1,7 @@
 import { API_BASE } from "./api";
+import { countingAllowed, storeCountingOptOut } from "./counting";
+
+export { OPT_OUT_KEY, countingAllowed } from "./counting";
 
 /**
  * Cookie-free product events. They queue in memory and are sent as one beacon
@@ -34,8 +37,6 @@ export interface ProductEvent {
   count?: number;
 }
 
-export const OPT_OUT_KEY = "cinematch:no-count";
-
 /** Set by /auth/callback on the page a magic link lands on. */
 export const SIGNED_IN_HASH = "#signed-in";
 // Matches MAX_EVENTS_PER_BATCH in edge/src/events.ts.
@@ -44,9 +45,6 @@ const QUIET_FLUSH_MS = 15_000;
 
 let queue: ProductEvent[] = [];
 let signedIn = false;
-// Holds the choice only when localStorage refuses it; otherwise storage
-// decides, so another tab's change applies here too.
-let optedOut = false;
 // document.referrer keeps the landing page's referrer through client-side
 // navigation, so only the first beacon after a page load carries it.
 let referrerSent = false;
@@ -57,27 +55,8 @@ export function setTelemetrySignedIn(value: boolean): void {
   signedIn = value;
 }
 
-/** False when the browser sends Global Privacy Control or Do Not Track, or the visitor opted out on /product. */
-export function countingAllowed(): boolean {
-  if (typeof window === "undefined" || optedOut) return false;
-  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
-  if (nav.globalPrivacyControl === true || nav.doNotTrack === "1") return false;
-  try {
-    return localStorage.getItem(OPT_OUT_KEY) !== "1";
-  } catch {
-    return true;
-  }
-}
-
 export function setCountingOptOut(optOut: boolean): void {
-  optedOut = false;
-  try {
-    if (optOut) localStorage.setItem(OPT_OUT_KEY, "1");
-    else localStorage.removeItem(OPT_OUT_KEY);
-  } catch {
-    // Without storage the choice lasts until the page is reloaded.
-    optedOut = optOut;
-  }
+  storeCountingOptOut(optOut);
   if (optOut) queue = [];
 }
 

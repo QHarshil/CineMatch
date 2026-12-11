@@ -20,8 +20,8 @@ export function niceCeiling(value: number): number {
 
 /**
  * Visitors in gray for context and discoveries in the accent. Both count
- * visitors, so they share one axis. The crosshair snaps to the nearest day,
- * and arrow keys move it.
+ * people per day, so they share one axis. The crosshair snaps to the nearest
+ * day, and arrow keys move it.
  */
 export function DailyTrendChart({ days }: { days: DayCount[] }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -40,7 +40,8 @@ export function DailyTrendChart({ days }: { days: DayCount[] }) {
   const right = narrow ? 8 : LABEL_ROOM;
   const plotWidth = Math.max(1, width - PAD.left - right);
   const plotHeight = HEIGHT - PAD.top - PAD.bottom;
-  const top = niceCeiling(Math.max(...days.map((d) => d.visitors), 0));
+  // Discoveries count accounts, so a day can have more of them than visitors.
+  const top = niceCeiling(Math.max(...days.flatMap((d) => [d.visitors, d.discoverers]), 0));
   const x = (index: number) => PAD.left + (days.length > 1 ? (index / (days.length - 1)) * plotWidth : plotWidth / 2);
   const y = (value: number) => PAD.top + plotHeight - (value / top) * plotHeight;
   const line = (key: "visitors" | "discoverers") =>

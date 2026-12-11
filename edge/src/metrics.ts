@@ -1,4 +1,4 @@
-import { DISCOVERY_EVENTS, MIN_DISCOVERY_RATING } from "./events";
+import { API_SOURCE, MIN_DISCOVERY_RATING } from "./events";
 
 /** Must match the dataset in wrangler.toml. */
 export const EVENTS_DATASET = "cinematch_events";
@@ -76,17 +76,18 @@ export interface ProductSnapshot {
   automatedShare: number | null;
 }
 
-const DISCOVERY = `(blob1 IN (${DISCOVERY_EVENTS.map((name) => `'${name}'`).join(", ")}) OR (blob1 = 'rate' AND double2 >= ${MIN_DISCOVERY_RATING}))`;
+const DISCOVERY = `(blob9 = '${API_SOURCE}' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= ${MIN_DISCOVERY_RATING})))`;
 const PEOPLE = "blob5 = '' AND index1 != ''";
 
 // count() and countIf() are weighted for sampling by the API. count(DISTINCT) is
-// not, and Analytics Engine samples only a visitor hash with many events.
+// not, and Analytics Engine samples only a hash with many events.
 const UTC_DAY = "toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')";
 
+// API rows are keyed by account, so counting them here would add a second hash per person.
 const DAILY_VISITORS = `
   SELECT ${UTC_DAY} AS utc_day, count(DISTINCT index1) AS visitors
   FROM ${EVENTS_TABLE}
-  WHERE timestamp >= $from AND ${PEOPLE}
+  WHERE timestamp >= $from AND ${PEOPLE} AND blob9 != '${API_SOURCE}'
   GROUP BY ${UTC_DAY}`;
 
 const DAILY_DISCOVERERS = `
@@ -142,7 +143,7 @@ function byDay(rows: Record<string, unknown>[], column: string, window: Readonly
   return counts;
 }
 
-/** Hashes change daily, so summing daily distinct counts gives visitor-days. */
+/** Hashes change daily, so summing daily distinct counts gives visitor-days and account-days. */
 export async function buildProductSnapshot(sql: AnalyticsSQLBinding, now: number): Promise<ProductSnapshot> {
   const today = dayStart(now);
   const from = today - TREND_DAYS * DAY_MS;

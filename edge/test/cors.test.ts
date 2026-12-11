@@ -30,12 +30,14 @@ describe("preflightResponse", () => {
     const response = preflight({
       Origin: SITE,
       "Access-Control-Request-Method": "POST",
-      "Access-Control-Request-Headers": "authorization, X-Authorization, content-type",
+      "Access-Control-Request-Headers": "authorization, X-Authorization, content-type, x-no-count",
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe(SITE);
     expect(response.headers.get("Access-Control-Allow-Methods")).toBe("POST");
-    expect(response.headers.get("Access-Control-Allow-Headers")).toBe("authorization, X-Authorization, content-type");
+    expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
+      "authorization, X-Authorization, content-type, x-no-count",
+    );
     expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true");
     expect(response.headers.get("Access-Control-Max-Age")).toBe("300");
     expect(response.headers.get("Vary")).toBe("Origin, Access-Control-Request-Method, Access-Control-Request-Headers");

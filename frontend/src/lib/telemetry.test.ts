@@ -185,6 +185,50 @@ describe("track", () => {
     setCountingOptOut(false);
     expect(countingAllowed()).toBe(true);
   });
+
+  it("lets a visitor opt back in once storage works again", async () => {
+    stubBeacon();
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    const { setCountingOptOut, countingAllowed } = await freshTelemetry();
+    setCountingOptOut(true);
+    expect(countingAllowed()).toBe(false);
+
+    setItem.mockRestore();
+    setCountingOptOut(false);
+    expect(countingAllowed()).toBe(true);
+  });
+
+  it("drops events queued before an opt-out even if counting resumes before the flush", async () => {
+    stubBeacon();
+    const { track, flushEvents, setCountingOptOut } = await freshTelemetry();
+    track({ name: "view", surface: "/" });
+    setCountingOptOut(true);
+    setCountingOptOut(false);
+    flushEvents();
+    expect(beacons).toHaveLength(0);
+  });
+});
+
+describe("API writes", () => {
+  it.each([
+    ["omit X-No-Count when counting is allowed", () => undefined, null],
+    ["send X-No-Count when the visitor opted out", () => localStorage.setItem("cinematch:no-count", "1"), "1"],
+    ["send X-No-Count when the browser sends Global Privacy Control", () => setPrivacySignals({ gpc: true }), "1"],
+  ])("likes and ratings %s", async (_label, arrange, expected) => {
+    arrange();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ action: "added" }));
+    vi.resetModules();
+    const { submitRating, toggleInteraction } = await import("./api");
+
+    await toggleInteraction("token", "movie", "like");
+    await submitRating("token", "movie", 8);
+
+    const sent = fetchSpy.mock.calls.map(([, init]) => new Headers(init?.headers));
+    expect(sent.map((headers) => headers.get("X-No-Count"))).toEqual([expected, expected]);
+    expect(sent.map((headers) => headers.get("Authorization"))).toEqual(["Bearer token", "Bearer token"]);
+  });
 });
 
 describe("routeTemplate", () => {

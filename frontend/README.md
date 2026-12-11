@@ -124,8 +124,10 @@ for example before migration 0017 is applied, the panel stays hidden.
 `src/lib/telemetry.ts` queues events in memory and sends them as one
 `text/plain` beacon to the Worker's `/events` when the page is hidden, after
 15 seconds without a new event, or at 20 events. No cookies and no storage,
-except the opt-out flag. Nothing is sent when the browser sends Global Privacy
-Control or Do Not Track, or after "Stop counting me" on `/product`.
+except the opt-out flag. No beacon is sent when the browser sends Global
+Privacy Control or Do Not Track, or after "Stop counting me" on `/product`.
+Interaction and rating writes then carry `X-No-Count: 1`, and the Worker skips
+them (`src/lib/counting.ts`).
 `src/components/page-view-tracker.tsx` counts a view per route, with IDs
 replaced by `[id]`. Lists pass a `surface` such as `title:similar` to
 `MovieCard`, so an open records where it came from and at which position. The

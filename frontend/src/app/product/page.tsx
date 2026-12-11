@@ -252,8 +252,10 @@ function Dashboard({ snapshot }: { snapshot: ProductSnapshot }) {
       </section>
 
       <p className="border-t border-border px-6 py-4 text-xs text-muted-foreground lg:px-8">
-        Updated {new Date(snapshot.generatedAt).toUTCString().replace(" GMT", " UTC")}. Automated traffic left out:{" "}
-        {formatShare(snapshot.automatedShare)} of events.
+        Updated {new Date(snapshot.generatedAt).toUTCString().replace(" GMT", " UTC")}.
+        {snapshot.automatedShare !== null && (
+          <> Automated traffic left out: {formatShare(snapshot.automatedShare)} of events.</>
+        )}
       </p>
     </>
   );

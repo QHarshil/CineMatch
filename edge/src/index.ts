@@ -10,7 +10,9 @@ import {
 } from "./cache";
 import { rateLimitSubject } from "./clientip";
 import { applyEdgeCors, parseAllowedOrigins, preflightResponse } from "./cors";
+import { MAX_EVENTS_BODY_BYTES, botReason, deviceClass, parseEventBatch, visitorHash, writeEvents } from "./events";
 import { fetchOriginIdToken } from "./idtoken";
+import { readProductSnapshot, refreshProductSnapshot, saltFor } from "./metrics";
 import { ASSISTANT_RESTRICTED_MESSAGE, KEYWORD_ONLY_HEADER, geminiRestricted } from "./region";
 import { rateTierFor, resolveRoute, type CachePolicy, type RateTier, type ResolvedRoute } from "./routes";
 
@@ -23,7 +25,12 @@ const RATE_LIMITERS = {
   write: "RATE_LIMIT_WRITE",
   search: "RATE_LIMIT_SEARCH",
   default: "RATE_LIMIT_DEFAULT",
-} as const satisfies Record<RateTier, keyof Env>;
+  events: "RATE_LIMIT_EVENTS",
+} as const satisfies Record<RateTier | "events", keyof Env>;
+
+// Served by the Worker itself; Cloud Run has no such routes.
+const EVENTS_PATH = "/events";
+const METRICS_PATH = "/metrics";
 
 // Bounded well under the 128 MB isolate limit.
 const responseLru = new ResponseLru(500, 8 * 1024 * 1024);
@@ -48,6 +55,9 @@ export default {
     const url = new URL(request.url);
     const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
 
+    if (url.pathname === EVENTS_PATH) return acceptEvents(request, env, allowedOrigins);
+    if (url.pathname === METRICS_PATH) return serveProductSnapshot(request, env, allowedOrigins);
+
     const route = resolveRoute(url.pathname);
     if (!route) return edgeError(request, allowedOrigins, 404, "not found");
     if (request.method === "OPTIONS") return preflightResponse(request, allowedOrigins);
@@ -64,11 +74,7 @@ export default {
     }
 
     const clientIp = request.headers.get("CF-Connecting-IP");
-    const subject = clientIp ? rateLimitSubject(clientIp) : "unknown";
-    const { success } = await env[RATE_LIMITERS[tier]].limit({ key: `${tier}:${subject}` });
-    if (!success) {
-      return edgeError(request, allowedOrigins, 429, "rate limit exceeded", { "Retry-After": "60" });
-    }
+    if (!(await withinRateLimit(env, tier, clientIp))) return rateLimited(request, allowedOrigins);
 
     const body = await readCappedBody(request);
     if (body === BODY_TOO_LARGE) return edgeError(request, allowedOrigins, 413, "request body too large");
@@ -83,7 +89,99 @@ export default {
     const upstream = await fetchOrigin(edge, route.path + url.search, body);
     return upstream ?? edgeError(request, allowedOrigins, 502, "service unavailable");
   },
+
+  async scheduled(controller, env): Promise<void> {
+    await refreshProductSnapshot(env, controller.scheduledTime);
+  },
 } satisfies ExportedHandler<Env>;
+
+async function withinRateLimit(env: Env, tier: keyof typeof RATE_LIMITERS, clientIp: string | null): Promise<boolean> {
+  const subject = clientIp ? rateLimitSubject(clientIp) : "unknown";
+  const { success } = await env[RATE_LIMITERS[tier]].limit({ key: `${tier}:${subject}` });
+  return success;
+}
+
+function rateLimited(request: Request, allowedOrigins: ReadonlySet<string>): Response {
+  return edgeError(request, allowedOrigins, 429, "rate limit exceeded", { "Retry-After": "60" });
+}
+
+/**
+ * Writes a beacon's product events to Analytics Engine. Only the site may
+ * send them, and a browser sending Global Privacy Control gets nothing
+ * written. Answers 204 whenever the batch is accepted, even if empty.
+ */
+async function acceptEvents(request: Request, env: Env, allowedOrigins: ReadonlySet<string>): Promise<Response> {
+  if (request.method === "OPTIONS") return preflightResponse(request, allowedOrigins);
+  if (request.method !== "POST") {
+    return edgeError(request, allowedOrigins, 405, "method not allowed", { Allow: "POST, OPTIONS" });
+  }
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigins.has(origin.toLowerCase())) {
+    return edgeError(request, allowedOrigins, 403, "origin not allowed");
+  }
+  if (request.headers.get("Sec-GPC") === "1") return noContent(request, allowedOrigins);
+
+  const clientIp = request.headers.get("CF-Connecting-IP");
+  if (!(await withinRateLimit(env, "events", clientIp))) return rateLimited(request, allowedOrigins);
+
+  const body = await readCappedBody(request, MAX_EVENTS_BODY_BYTES);
+  if (body === BODY_TOO_LARGE) return edgeError(request, allowedOrigins, 413, "request body too large");
+  const batch = parseEventBatch(body ? new TextDecoder().decode(body) : "");
+  if (!batch) return edgeError(request, allowedOrigins, 400, "invalid event batch");
+  if (batch.events.length === 0) return noContent(request, allowedOrigins);
+
+  let salt: string | null = null;
+  try {
+    salt = await saltFor(env.PRODUCT_KV, Date.now());
+  } catch (error) {
+    console.error("visitor salt read failed", { error: errorMessage(error) });
+  }
+  const userAgent = request.headers.get("User-Agent") ?? "";
+  const visitor = salt && clientIp ? await visitorHash(salt, new URL(origin).host, clientIp, userAgent) : "";
+  const country = request.cf?.country;
+  writeEvents(env.EVENTS, batch, {
+    visitor,
+    country: typeof country === "string" ? country : "",
+    bot: botReason(request.headers, request.cf?.asn),
+    device: deviceClass(request.headers),
+  });
+  return noContent(request, allowedOrigins);
+}
+
+/** The hourly product snapshot for the /product page. 503 until the cron has run once. */
+async function serveProductSnapshot(
+  request: Request,
+  env: Env,
+  allowedOrigins: ReadonlySet<string>,
+): Promise<Response> {
+  if (request.method === "OPTIONS") return preflightResponse(request, allowedOrigins);
+  if (request.method !== "GET") {
+    return edgeError(request, allowedOrigins, 405, "method not allowed", { Allow: "GET, OPTIONS" });
+  }
+  if (!(await withinRateLimit(env, "default", request.headers.get("CF-Connecting-IP")))) {
+    return rateLimited(request, allowedOrigins);
+  }
+
+  let body: string | null;
+  try {
+    body = await readProductSnapshot(env.PRODUCT_KV, Date.now());
+  } catch (error) {
+    console.error("product snapshot read failed", { error: errorMessage(error) });
+    return edgeError(request, allowedOrigins, 502, "service unavailable");
+  }
+  if (body === null) {
+    return edgeError(request, allowedOrigins, 503, "no snapshot yet", { "Retry-After": "3600" });
+  }
+  const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "public, max-age=300" });
+  applyEdgeCors(headers, request.headers.get("Origin"), allowedOrigins);
+  return new Response(body, { status: 200, headers });
+}
+
+function noContent(request: Request, allowedOrigins: ReadonlySet<string>): Response {
+  const headers = new Headers();
+  applyEdgeCors(headers, request.headers.get("Origin"), allowedOrigins);
+  return new Response(null, { status: 204, headers });
+}
 
 async function serveCacheable(edge: EdgeRequest, policy: CachePolicy, ctx: ExecutionContext): Promise<Response> {
   const { request, url, route, allowedOrigins } = edge;
@@ -202,8 +300,11 @@ async function fetchOrigin(edge: EdgeRequest, pathAndQuery: string, body: Uint8A
 }
 
 /** Reads the body up to the cap, so oversized uploads are refused before the origin is contacted. */
-async function readCappedBody(request: Request): Promise<Uint8Array | null | typeof BODY_TOO_LARGE> {
-  if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) return BODY_TOO_LARGE;
+async function readCappedBody(
+  request: Request,
+  maxBytes = MAX_BODY_BYTES,
+): Promise<Uint8Array | null | typeof BODY_TOO_LARGE> {
+  if (Number(request.headers.get("Content-Length")) > maxBytes) return BODY_TOO_LARGE;
   if (!request.body) return null;
 
   const reader = request.body.getReader();
@@ -211,7 +312,7 @@ async function readCappedBody(request: Request): Promise<Uint8Array | null | typ
   let received = 0;
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     received += chunk.value.byteLength;
-    if (received > MAX_BODY_BYTES) {
+    if (received > maxBytes) {
       await reader.cancel();
       return BODY_TOO_LARGE;
     }

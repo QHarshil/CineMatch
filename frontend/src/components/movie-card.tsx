@@ -14,7 +14,7 @@ interface MovieCardProps {
   matchScore?: number;
   /** In the first visible row, where the poster may be the LCP element. */
   aboveFold?: boolean;
-  /** The list this card sits in, such as home:trending, counted when the card is opened. */
+  /** The list this card sits in, such as title:similar, counted when the card is opened. */
   surface?: string;
   position?: number;
 }

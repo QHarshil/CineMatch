@@ -121,6 +121,8 @@
   }
   html {
     @apply font-sans;
+    /* Keeps focused and linked content clear of the fixed header and the home's jump link. */
+    scroll-padding-block: 5rem;
   }
 }
 

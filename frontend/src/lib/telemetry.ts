@@ -26,10 +26,10 @@ export type ProductEventName =
 
 export interface ProductEvent {
   name: ProductEventName;
-  /** Where it happened: a route template such as /movie/[id], or a list such as home:trending. */
+  /** Where it happened: a route template such as /movie/[id], or a list such as title:similar. */
   surface?: string;
   detail?: string;
-  /** Zero-based position in the list the title was opened from. */
+  /** Zero-based position in the list the title was opened or picked from. */
   position?: number;
   count?: number;
 }

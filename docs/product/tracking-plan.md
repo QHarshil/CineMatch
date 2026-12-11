@@ -11,17 +11,21 @@ Every event also records the visitor-day hash, country, device class (mobile or 
 | `search` | search results arrive | `browse`, `search-bar:inline`, `search-bar:hero`, `search-bar:header` | retrieval mode on `browse` | | results |
 | `like`, `dislike`, `watch`, `skip` | an interaction is added, not removed | `title`, `assistant` (like and dislike only) | | | |
 | `rate` | a rating is saved | `title` | | | score, 1 to 10; 7 or more counts as a discovery |
+| `taste_pick` | a title is picked on the home, not removed | `home:taste` | | index in the grid | |
+| `dismiss` | a trait is muted on the home | `home:taste` | the trait, such as `sci-fi` | | |
+| `save` | a recommended title on the home is saved, not unsaved | `home:taste-picks` | | | |
 | `assistant` | an assistant run finishes | | run status | | picks shown |
 | `signin_start` | a magic link is sent | | `email` | | |
 | `signin_done` | a magic link lands, or guest sign-in succeeds | | `email`, `guest` | | |
 
-`save`, `dismiss`, `mood` and `taste_pick` are accepted by the Worker for the taste-profile home and not sent yet.
+`mood` is accepted by the Worker and not sent yet. The home's saved list stays in the browser.
 
 ## Surfaces for `open`
 
 | Surface | List |
 |---|---|
-| `home:trending`, `home:top-rated`, `home:new` | home page rows |
+| `home:taste-picks` | titles recommended from the home's taste picks |
+| `home:saved` | titles saved on the home |
 | `title:similar`, `title:fans` | title page rows |
 | `for-you:top-picks`, `for-you:because`, `for-you:popular` | For You rows |
 | `for-you:demo` | demo profiles shown to signed-out visitors |

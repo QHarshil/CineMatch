@@ -146,9 +146,12 @@ describe("buildProductSnapshot", () => {
       expect(query).toContain("timestamp < $todayStart");
     }
     expect(DAILY_VISITORS).toContain("GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')");
+    expect(DAILY_VISITORS).toContain("AND blob9 != 'api'");
     expect(DAILY_DISCOVERERS).toContain("GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')");
     expect(WEEK_SURFACES).toContain("GROUP BY blob2");
-    expect(DAILY_DISCOVERERS).toContain("(blob1 IN ('save', 'like') OR (blob1 = 'rate' AND double2 >= 7))");
+    expect(DAILY_DISCOVERERS).toContain(
+      "AND (blob9 = 'api' AND (blob1 = 'like' OR (blob1 = 'rate' AND double2 >= 7)))",
+    );
     expect(WEEK_OPENERS).toContain("blob1 = 'open'");
     expect(WEEK_HEALTH).toContain("countIf(blob1 = 'search' AND blob5 = '' AND double2 = 0) AS zero_result_searches");
     expect(WEEK_HEALTH).toContain("countIf(blob5 != '') AS automated_events");

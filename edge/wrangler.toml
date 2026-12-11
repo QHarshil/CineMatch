@@ -62,7 +62,7 @@ dataset = "cinematch_events"
 [analytics]
 binding = "ANALYTICS_SQL"
 
-# Daily visitor-hash salts and the hourly product snapshot.
+# Daily hash salts and the hourly product snapshot.
 [[kv_namespaces]]
 binding = "PRODUCT_KV"
 id = "ca9335ee939b4e75b2aa259037684a75"

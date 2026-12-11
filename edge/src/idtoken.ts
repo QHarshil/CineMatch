@@ -103,11 +103,17 @@ async function signTokenRequest(identity: SigningIdentity, audience: string): Pr
 
 /** Reads exp from the token payload. The edge only needs it for cache timing; Cloud Run verifies the signature. */
 function idTokenExpiry(token: string): number | null {
+  const exp = unverifiedClaims(token)?.exp;
+  return typeof exp === "number" ? exp * 1000 : null;
+}
+
+/** A JWT's payload, without checking the signature. Use it only where another service verifies the token. */
+export function unverifiedClaims(token: string): Record<string, unknown> | null {
   const payload = token.split(".")[1];
   if (!payload) return null;
   try {
-    const { exp } = JSON.parse(new TextDecoder().decode(base64ToBytes(payload))) as { exp?: unknown };
-    return typeof exp === "number" ? exp * 1000 : null;
+    const claims: unknown = JSON.parse(new TextDecoder().decode(base64ToBytes(payload)));
+    return typeof claims === "object" && claims !== null ? (claims as Record<string, unknown>) : null;
   } catch {
     return null;
   }

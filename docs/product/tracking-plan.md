@@ -1,8 +1,8 @@
 # Tracking plan
 
-Events the frontend sends to the Worker's `POST /events`. The metrics built from them, and their definitions, are on [/product](https://cinematch.harshilc.com/product); the queries are in `edge/src/metrics.ts`. Privacy rules are in `edge/README.md` under Product events.
+Events the frontend sends to the Worker's `POST /events`, and the ones the Worker records when the API adds an interaction or saves a rating. The metrics built from them, and their definitions, are on [/product](https://cinematch.harshilc.com/product); the queries are in `edge/src/metrics.ts`. Privacy rules are in `edge/README.md` under Product events.
 
-Every event also records the visitor-day hash, country, device class (mobile or desktop), whether the visitor is signed in, and a bot reason. The first beacon after a page load carries the referring host when it is another site, and the Worker stores it on that beacon's views.
+Every beacon event also records the visitor-day hash, country, device class (mobile or desktop), whether the visitor is signed in, and a bot reason. Rows the Worker writes from API writes carry an account-day hash instead. The first beacon after a page load carries the referring host when it is another site, and the Worker stores it on that beacon's views.
 
 | Event | Sent when | `surface` | `detail` | `position` | `count` |
 |---|---|---|---|---|---|
@@ -10,10 +10,12 @@ Every event also records the visitor-day hash, country, device class (mobile or 
 | `open` | a title card, search suggestion or assistant pick is clicked | the list, below | | index in the list | |
 | `search` | search results arrive | `browse`, `search-bar:inline`, `search-bar:hero`, `search-bar:header` | retrieval mode on `browse` | | results |
 | `like`, `dislike`, `watch`, `skip` | an interaction is added, not removed | `title`, `assistant` (like and dislike only) | | | |
-| `rate` | a rating is saved | `title` | | | score, 1 to 10; 7 or more counts as a discovery |
+| `rate` | a rating is saved | `title` | | | score, 1 to 10 |
 | `assistant` | an assistant run finishes | | run status | | picks shown |
 | `signin_start` | a magic link is sent | | `email` | | |
 | `signin_done` | a magic link lands, or guest sign-in succeeds | | `email`, `guest` | | |
+
+The Worker also writes `like`, `dislike`, `watch`, `skip` and `rate` when the API adds an interaction or saves a rating, keyed by a daily hash of the account, with no surface and `blob9` set to `api`. Of these, only a like or a rating of 7 or more counts toward the north star. The browser's copies carry the surface. When counting is off (Global Privacy Control, Do Not Track or the `/product` opt-out), the API client sends `X-No-Count: 1` on these writes and the Worker skips them.
 
 `save`, `dismiss`, `mood` and `taste_pick` are accepted by the Worker for the taste-profile home and not sent yet.
 

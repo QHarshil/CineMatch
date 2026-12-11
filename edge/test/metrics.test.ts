@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loadWorker, testEnv } from "./harness";
 import { createServiceAccount, type ServiceAccount } from "./upstream";
+import { SNAPSHOT_QUERIES } from "../src/metrics";
 
 type Metrics = typeof import("../src/metrics");
 
@@ -50,20 +51,20 @@ const SNAPSHOT_ANSWERS: [string, Record<string, unknown>[]][] = [
   [
     "AS visitors",
     [
-      { day: `${day(-1)} 00:00:00`, visitors: "40" },
-      { day: `${day(-7)} 00:00:00`, visitors: "10" },
-      { day: `${day(-8)} 00:00:00`, visitors: "99" },
-      { day: `${day(0)} 00:00:00`, visitors: "5" },
+      { utc_day: `${day(-1)} 00:00:00`, visitors: "40" },
+      { utc_day: `${day(-7)} 00:00:00`, visitors: "10" },
+      { utc_day: `${day(-8)} 00:00:00`, visitors: "99" },
+      { utc_day: `${day(0)} 00:00:00`, visitors: "5" },
     ],
   ],
   [
     "AS discoverers",
     [
-      { day: `${day(-1)} 00:00:00`, discoverers: "6" },
-      { day: `${day(-3)} 00:00:00`, discoverers: 2 },
-      { day: `${day(-9)} 00:00:00`, discoverers: "4" },
-      { day: `${day(-14)} 00:00:00`, discoverers: "1" },
-      { day: `${day(-15)} 00:00:00`, discoverers: "50" },
+      { utc_day: `${day(-1)} 00:00:00`, discoverers: "6" },
+      { utc_day: `${day(-3)} 00:00:00`, discoverers: 2 },
+      { utc_day: `${day(-9)} 00:00:00`, discoverers: "4" },
+      { utc_day: `${day(-14)} 00:00:00`, discoverers: "1" },
+      { utc_day: `${day(-15)} 00:00:00`, discoverers: "50" },
     ],
   ],
   ["AS opened", [{ opened: "21" }]],
@@ -75,7 +76,6 @@ const SNAPSHOT_ANSWERS: [string, Record<string, unknown>[]][] = [
         zero_result_searches: "6",
         automated_events: "250",
         all_events: "1000",
-        max_sample_interval: "1",
       },
     ],
   ],
@@ -111,51 +111,87 @@ describe("buildProductSnapshot", () => {
       { surface: "search", opens: 12 },
     ]);
     expect(snapshot.automatedShare).toBe(0.25);
-    expect(snapshot.sampled).toBe(false);
     expect(snapshot.generatedAt).toBe(new Date(NOW).toISOString());
   });
 
-  it("passes UTC day boundaries and reads only the events dataset", async () => {
-    const { buildProductSnapshot, EVENTS_DATASET } = await freshMetrics();
+  it("passes each query exactly its UTC day boundaries", async () => {
+    const { buildProductSnapshot } = await freshMetrics();
     const { sql, calls } = fakeSql(SNAPSHOT_ANSWERS);
     await buildProductSnapshot(sql, NOW);
 
     expect(calls).toHaveLength(5);
+    const trend = { from: `${day(-28)}T00:00:00Z` };
+    const week = { weekStart: `${day(-7)}T00:00:00Z`, todayStart: `${day(0)}T00:00:00Z` };
     for (const call of calls) {
-      expect(call.query).toContain(`FROM ${EVENTS_DATASET}`);
-      expect(call.params).toEqual({
-        from: `${day(-28)}T00:00:00.000Z`,
-        weekStart: `${day(-7)}T00:00:00.000Z`,
-        todayStart: `${day(0)}T00:00:00.000Z`,
-      });
+      expect(call.params).toEqual(call.query.includes("$from") ? trend : week);
+      const placeholders = new Set([...call.query.matchAll(/\$(\w+)/g)].map((match) => match[1]));
+      expect(placeholders).toEqual(new Set(Object.keys(call.params ?? {})));
     }
-    const discoverers = calls.find((call) => call.query.includes("AS discoverers"));
-    expect(discoverers?.query).toContain("blob1 IN ('save', 'like', 'rate')");
   });
 
-  it("reports no rates without traffic and flags sampling", async () => {
+  // The Analytics SQL API's documented rules for Workers Analytics Engine datasets.
+  it.each(Object.entries(SNAPSHOT_QUERIES))("%s follows the Analytics SQL API rules", (_name, query) => {
+    expect(query).toContain("FROM events.analyticsEngine.cinematch_events");
+    expect(query).toMatch(/WHERE timestamp >= \$(from|weekStart)/);
+    expect(query).not.toMatch(/_sample_interval|sampleInterval|\b(max|min|uniq\w*)\(|FORMAT|accountTag/i);
+    expect(query).not.toMatch(/count\((?!\)|DISTINCT )/);
+  });
+
+  it("keeps automated traffic, today and the wrong events out of each count", () => {
+    const { DAILY_VISITORS, DAILY_DISCOVERERS, WEEK_OPENERS, WEEK_HEALTH, WEEK_SURFACES } = SNAPSHOT_QUERIES;
+    for (const query of [DAILY_VISITORS, DAILY_DISCOVERERS, WEEK_OPENERS]) {
+      expect(query).toContain("blob5 = '' AND index1 != ''");
+    }
+    for (const query of [WEEK_OPENERS, WEEK_HEALTH, WEEK_SURFACES]) {
+      expect(query).toContain("timestamp < $todayStart");
+    }
+    expect(DAILY_VISITORS).toContain("GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')");
+    expect(DAILY_DISCOVERERS).toContain("GROUP BY toStartOfInterval(timestamp, INTERVAL '1' DAY, 'UTC')");
+    expect(WEEK_SURFACES).toContain("GROUP BY blob2");
+    expect(DAILY_DISCOVERERS).toContain("blob1 IN ('save', 'like', 'rate')");
+    expect(WEEK_OPENERS).toContain("blob1 = 'open'");
+    expect(WEEK_HEALTH).toContain("countIf(blob1 = 'search' AND blob5 = '' AND double2 = 0) AS zero_result_searches");
+    expect(WEEK_HEALTH).toContain("countIf(blob5 != '') AS automated_events");
+    expect(WEEK_SURFACES).toContain("blob5 = '' AND blob1 = 'open'");
+  });
+
+  it.each([
+    ["a date string", (offset: number) => `${day(offset)}T00:00:00Z`],
+    ["epoch seconds", (offset: number) => (Date.UTC(2026, 11, 11) + offset * DAY_MS) / 1000],
+    ["epoch milliseconds", (offset: number) => Date.UTC(2026, 11, 11) + offset * DAY_MS],
+  ])("reads days returned as %s", async (_label, format) => {
     const { buildProductSnapshot } = await freshMetrics();
-    const { sql } = fakeSql([
-      ["AS zero_result_searches", [{ searches: "0", all_events: "0", max_sample_interval: "4" }]],
-    ]);
+    const { sql } = fakeSql([["AS visitors", [{ utc_day: format(-1), visitors: "9" }]]]);
+    const snapshot = await buildProductSnapshot(sql, NOW);
+    expect(snapshot.days.at(-2)).toEqual({ day: day(-1), visitors: 9, discoverers: 0 });
+  });
+
+  it("fails rather than report zeros when no returned day matches the window", async () => {
+    const { buildProductSnapshot } = await freshMetrics();
+    const { sql } = fakeSql([["AS visitors", [{ utc_day: "Thursday", visitors: "9" }]]]);
+    await expect(buildProductSnapshot(sql, NOW)).rejects.toThrow("no visitors row matched");
+  });
+
+  it("reports no rates without traffic", async () => {
+    const { buildProductSnapshot } = await freshMetrics();
+    const { sql } = fakeSql([["AS zero_result_searches", [{ searches: "0", all_events: "0" }]]]);
     const snapshot = await buildProductSnapshot(sql, NOW);
     expect(snapshot.search.zeroResultRate).toBeNull();
     expect(snapshot.automatedShare).toBeNull();
-    expect(snapshot.sampled).toBe(true);
     expect(snapshot.week.discoveries).toBe(0);
   });
 });
 
 describe("salts", () => {
-  it("writes today's and tomorrow's salts, each expiring two hours after its day", async () => {
+  it("writes today's and tomorrow's salts, each expiring 10 minutes after its day", async () => {
     const { ensureSalts } = await freshMetrics();
     const now = Date.UTC(2031, 0, 5, 10);
     await ensureSalts(env.PRODUCT_KV, now);
 
     const { keys } = await env.PRODUCT_KV.list({ prefix: "salt:2031-01-0" });
     expect(keys.map((key) => [key.name, key.expiration])).toEqual([
-      ["salt:2031-01-05", Date.UTC(2031, 0, 6, 2) / 1000],
-      ["salt:2031-01-06", Date.UTC(2031, 0, 7, 2) / 1000],
+      ["salt:2031-01-05", Date.UTC(2031, 0, 6, 0, 10) / 1000],
+      ["salt:2031-01-06", Date.UTC(2031, 0, 7, 0, 10) / 1000],
     ]);
     const salt = await env.PRODUCT_KV.get("salt:2031-01-05");
     expect(salt).toMatch(/^[0-9a-f]{64}$/);
@@ -182,6 +218,15 @@ describe("salts", () => {
     get.mockRestore();
   });
 
+  it("switches to the new day's salt at midnight UTC", async () => {
+    const { saltFor } = await freshMetrics();
+    await env.PRODUCT_KV.put("salt:2031-09-05", "sep-5");
+    await env.PRODUCT_KV.put("salt:2031-09-06", "sep-6");
+
+    expect(await saltFor(env.PRODUCT_KV, Date.UTC(2031, 8, 5, 23))).toBe("sep-5");
+    expect(await saltFor(env.PRODUCT_KV, Date.UTC(2031, 8, 6, 1))).toBe("sep-6");
+  });
+
   it("returns null for a missing salt and waits a minute before asking again", async () => {
     const { saltFor } = await freshMetrics();
     const now = Date.UTC(2031, 3, 5, 10);
@@ -199,7 +244,7 @@ describe("salts", () => {
 describe("hourly cron", () => {
   it("rotates salts and stores the snapshot", async () => {
     await env.PRODUCT_KV.delete("snapshot");
-    const { sql } = fakeSql(SNAPSHOT_ANSWERS);
+    const { sql } = fakeSql([["AS opened", [{ opened: "3" }]]]);
     const worker = await loadWorker();
     const scheduledTime = Date.UTC(2031, 4, 5, 10);
     await worker.scheduled?.(
@@ -207,8 +252,12 @@ describe("hourly cron", () => {
       testEnv(serviceAccount, { ANALYTICS_SQL: sql }),
     );
 
-    const stored = JSON.parse((await env.PRODUCT_KV.get("snapshot")) ?? "null") as { generatedAt: string };
+    const stored = JSON.parse((await env.PRODUCT_KV.get("snapshot")) ?? "null") as {
+      generatedAt: string;
+      week: { opened: number };
+    };
     expect(stored.generatedAt).toBe(new Date(scheduledTime).toISOString());
+    expect(stored.week.opened).toBe(3);
     expect(await env.PRODUCT_KV.get("salt:2031-05-05")).toMatch(/^[0-9a-f]{64}$/);
     expect(await env.PRODUCT_KV.get("salt:2031-05-06")).toMatch(/^[0-9a-f]{64}$/);
   });

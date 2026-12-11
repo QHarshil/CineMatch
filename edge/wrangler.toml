@@ -45,7 +45,8 @@ name = "RATE_LIMIT_DEFAULT"
 namespace_id = "7105"
 simple = { limit = 60, period = 60 }
 
-# Product-event beacons. A page view sends one, so 30 a minute is generous.
+# Product-event beacons. The browser sends one when the page is hidden, after
+# 15 s without an event, or at 20 events, so 30 a minute is generous.
 [[ratelimits]]
 name = "RATE_LIMIT_EVENTS"
 namespace_id = "7106"

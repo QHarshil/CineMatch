@@ -86,6 +86,11 @@ describe("parseEventBatch", () => {
   ])("refuses %s", (_label, text) => {
     expect(parseEventBatch(text)).toBeNull();
   });
+
+  it("accepts a full batch, which the browser sends at exactly the limit", () => {
+    const full = JSON.stringify({ events: Array.from({ length: MAX_EVENTS_PER_BATCH }, () => ({ name: "view" })) });
+    expect(parseEventBatch(full)?.events).toHaveLength(MAX_EVENTS_PER_BATCH);
+  });
 });
 
 describe("botReason", () => {
@@ -243,6 +248,24 @@ describe("POST /events", () => {
     const { dataset, points } = eventsSpy();
     const worker = await loadWorker();
     const response = await send(worker, testEnv(serviceAccount, { EVENTS: dataset }), beacon(TWO_EVENTS));
+    expect(response.status).toBe(204);
+    expect(points.map((point) => point.indexes)).toEqual([[""], [""]]);
+  });
+
+  it("still writes events, without a visitor hash, when the salt read fails", async () => {
+    mockUpstream();
+    const failingKv = {
+      get: async () => {
+        throw new Error("KV unavailable");
+      },
+    } as unknown as KVNamespace;
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    const response = await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset, PRODUCT_KV: failingKv }),
+      beacon(TWO_EVENTS),
+    );
     expect(response.status).toBe(204);
     expect(points.map((point) => point.indexes)).toEqual([[""], [""]]);
   });

@@ -1,9 +1,9 @@
 import { truncatedAddress } from "./clientip";
 
 /**
- * Product events: the browser batches them and sends one beacon per page
- * view, and the Worker writes one Analytics Engine data point per event.
- * Nothing reaches Cloud Run or Supabase.
+ * Product events: the browser sends them in batches of up to 20, and the
+ * Worker writes one Analytics Engine data point per event. Nothing reaches
+ * Cloud Run or Supabase.
  *
  * Data point layout, which the snapshot queries in metrics.ts read:
  *   index1  visitor-day hash ("" when no salt exists yet)
@@ -32,7 +32,7 @@ export const EVENT_NAMES = new Set([
   "assistant",
 ]);
 
-/** Events that count toward the north star: the visitor kept a title. */
+/** Events that count toward the north star: a like, rating or save. */
 export const DISCOVERY_EVENTS = ["save", "like", "rate"] as const;
 
 export const MAX_EVENTS_BODY_BYTES = 4096;
@@ -141,8 +141,9 @@ export function deviceClass(headers: Headers): "mobile" | "desktop" {
 
 /**
  * The first 64 bits of SHA-256 over the day's salt, the site, the truncated
- * address and the user agent. The salt is random and deleted after its day,
- * so a hash cannot be linked to another day's or traced back to a visitor.
+ * address and the user agent. The salt is random and deleted 10 minutes
+ * after its day, after which nobody can link the hash to another day's or
+ * recompute it from an address.
  */
 export async function visitorHash(salt: string, site: string, ip: string, userAgent: string): Promise<string> {
   const input = new TextEncoder().encode(`${salt}|${site}|${truncatedAddress(ip)}|${userAgent}`);

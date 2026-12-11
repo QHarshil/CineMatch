@@ -106,9 +106,9 @@ function rateLimited(request: Request, allowedOrigins: ReadonlySet<string>): Res
 }
 
 /**
- * Writes a beacon's product events to Analytics Engine. Only the site may
- * send them, and a browser sending Global Privacy Control gets nothing
- * written. Answers 204 whenever the batch is accepted, even if empty.
+ * Writes a beacon's product events to Analytics Engine. Requests without an
+ * allowed Origin get 403, and a browser sending Global Privacy Control gets
+ * nothing written. Answers 204 whenever the batch is accepted, even if empty.
  */
 async function acceptEvents(request: Request, env: Env, allowedOrigins: ReadonlySet<string>): Promise<Response> {
   if (request.method === "OPTIONS") return preflightResponse(request, allowedOrigins);

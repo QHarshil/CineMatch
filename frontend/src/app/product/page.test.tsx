@@ -36,7 +36,14 @@ describe("ProductPage", () => {
     expect(screen.getByText("Home, taste matches")).toBeInTheDocument();
     expect(screen.getByText("Search results")).toBeInTheDocument();
     expect(screen.getByText(/today so far: 5 visitors, 1 discovery\./i)).toBeInTheDocument();
-    expect(screen.getByText(/automated traffic left out: 25% of events\.$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^updated .* utc\. automated traffic left out: 25% of events\.$/i)).toBeInTheDocument();
+  });
+
+  it("drops the automated-traffic note when last week had no events", async () => {
+    await renderProductPage({ ...SNAPSHOT, automatedShare: null });
+
+    expect(screen.getByText(/^updated .* utc\.$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/automated traffic/i)).not.toBeInTheDocument();
   });
 
   it("keeps today's partial day out of the chart and its table", async () => {

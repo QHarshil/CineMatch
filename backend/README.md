@@ -96,7 +96,7 @@ Title search using Postgres ILIKE backed by a trigram GIN index. `q` is 1-200 ch
 
 **GET /discover?q=slow-burn+sci-fi&type=tv&limit=20**
 
-Natural-language search. The query is embedded with `gemini-embedding-001` (`RETRIEVAL_QUERY`, 1536 dimensions, L2-normalized; the catalog uses the same model with `RETRIEVAL_DOCUMENT`) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP.
+Natural-language search. The query is embedded with `gemini-embedding-001` (`RETRIEVAL_QUERY`, 1536 dimensions, L2-normalized; the catalog uses the same model with `RETRIEVAL_DOCUMENT`) and the `search_titles_hybrid` RPC fuses three rankers with reciprocal rank fusion: pgvector cosine similarity, Postgres full-text rank over title and overview, and trigram title similarity for typos. Rate limited to 30 req/min per IP. A request with `X-Keyword-Only: 1` skips the query embedding and reports `"retrieval": "keyword"`; the edge Worker sets it for visitors in countries Gemini's free tier may not serve.
 
 | Param | Validation |
 |-------|------------|

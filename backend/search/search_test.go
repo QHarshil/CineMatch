@@ -31,6 +31,7 @@ func TestServiceSearch(t *testing.T) {
 	tests := []struct {
 		name          string
 		embedder      *stubEmbedder
+		keywordOnly   bool
 		storeErr      error
 		wantRetrieval string
 		wantVector    bool
@@ -39,6 +40,7 @@ func TestServiceSearch(t *testing.T) {
 	}{
 		{name: "embeds the query for hybrid retrieval", embedder: &stubEmbedder{vec: vec}, wantRetrieval: RetrievalHybrid, wantVector: true},
 		{name: "no embedder runs keyword-only", wantRetrieval: RetrievalKeyword},
+		{name: "keyword-only request skips the embedder", embedder: &stubEmbedder{vec: vec}, keywordOnly: true, wantRetrieval: RetrievalKeyword},
 		{name: "embedding failure degrades to keyword", embedder: &stubEmbedder{err: errors.New("budget spent")}, wantRetrieval: RetrievalKeyword, wantDegraded: true},
 		{name: "canceled request stops", embedder: &stubEmbedder{err: context.Canceled}, wantErr: true},
 		{name: "database failure is returned", embedder: &stubEmbedder{vec: vec}, storeErr: errors.New("db down"), wantErr: true},
@@ -51,7 +53,11 @@ func TestServiceSearch(t *testing.T) {
 				svc = NewService(store, *tc.embedder)
 			}
 
-			result, err := svc.Search(context.Background(), "slow-burn sci-fi", 10, db.SearchFilters{})
+			ctx := context.Background()
+			if tc.keywordOnly {
+				ctx = WithoutQueryEmbedding(ctx)
+			}
+			result, err := svc.Search(ctx, "slow-burn sci-fi", 10, db.SearchFilters{})
 			if tc.wantErr {
 				if err == nil {
 					t.Fatal("expected an error")

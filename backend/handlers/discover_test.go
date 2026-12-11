@@ -119,3 +119,54 @@ func TestDiscoverTitles(t *testing.T) {
 		})
 	}
 }
+
+type recordingStore struct{ gotEmbedding []float32 }
+
+func (s *recordingStore) HybridSearch(_ context.Context, _ string, embedding []float32, _ int, _ db.SearchFilters) ([]db.SearchHit, error) {
+	s.gotEmbedding = embedding
+	return []db.SearchHit{}, nil
+}
+
+type countingEmbedder struct{ calls int }
+
+func (e *countingEmbedder) Embed(context.Context, string) ([]float32, error) {
+	e.calls++
+	return []float32{0.1, 0.2}, nil
+}
+
+func TestDiscoverTitlesKeywordOnlyHeader(t *testing.T) {
+	tests := []struct {
+		name          string
+		header        string
+		wantCalls     int
+		wantRetrieval string
+	}{
+		{name: "embeds by default", wantCalls: 1, wantRetrieval: search.RetrievalHybrid},
+		{name: "skips Gemini when the Worker marks the visitor", header: "1", wantRetrieval: search.RetrievalKeyword},
+		{name: "ignores other values", header: "true", wantCalls: 1, wantRetrieval: search.RetrievalHybrid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, embedder := &recordingStore{}, &countingEmbedder{}
+			req := httptest.NewRequest(http.MethodGet, "/discover?q=slow+burn", nil)
+			if tc.header != "" {
+				req.Header.Set("X-Keyword-Only", tc.header)
+			}
+			rec := httptest.NewRecorder()
+			handlers.DiscoverTitles(search.NewService(store, embedder), &stubCache{movies: sampleMovies})(rec, req)
+
+			var body struct {
+				Retrieval string `json:"retrieval"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if embedder.calls != tc.wantCalls || body.Retrieval != tc.wantRetrieval {
+				t.Fatalf("embedder calls = %d via %q, want %d via %q", embedder.calls, body.Retrieval, tc.wantCalls, tc.wantRetrieval)
+			}
+			if (store.gotEmbedding != nil) != (tc.wantCalls == 1) {
+				t.Fatalf("store got embedding = %v", store.gotEmbedding != nil)
+			}
+		})
+	}
+}

@@ -15,9 +15,10 @@ go run . --dry-run                               # fetch + embed, skip the DB wr
 go run . --reembed --dry-run                     # count rows not yet on EMBED_MODEL
 go run . --reembed                               # re-embed them in place
 go run . --refresh-similar                       # recompute stored similar titles only
+go run . --ratings                               # store OMDb scores, up to 900 titles
 ```
 
-Flags: `--media` (`movie` | `tv` | `both`), `--mode` (`popular` | `recent`), `--count` (titles per media type, split across languages, default 500), `--languages` (comma-separated TMDB original-language codes, default `en,ko`), `--dry-run`, `--reembed`, `--refresh-similar`. The program spans several files, so run it with `go run .`.
+Flags: `--media` (`movie` | `tv` | `both`), `--mode` (`popular` | `recent`), `--count` (titles per media type, split across languages, default 500), `--languages` (comma-separated TMDB original-language codes, default `en,ko`), `--dry-run`, `--reembed`, `--refresh-similar`, `--ratings`. The program spans several files, so run it with `go run .`.
 
 **Prerequisite:** apply the migrations in `migrations/` first: `0002_add_media_type.sql` (the `media_type` column + `(tmdb_id, media_type)` unique index, since TMDB movie and TV IDs are separate namespaces), `0003_add_original_language.sql` (stores `original_language` for the language filter), `0016_embedding_model.sql` (the `embedding_model` column every write sets), and `0020_title_similarities.sql` (the table and refresh function for similar titles).
 
@@ -32,7 +33,7 @@ Flags: `--media` (`movie` | `tv` | `both`), `--mode` (`popular` | `recent`), `--
 
 **When the quota runs out.** A 429, or any other failed batch, stops embedding. Titles embedded before it are saved with their vectors. The rest are saved without the embedding columns, so a title already in the catalog keeps its old vector and a new title has none until `--reembed` fills it in. Keyword and title search still find a row without a vector; vector search, similar titles and recommendations skip it.
 
-**Required env vars:** `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY` (not needed with `--refresh-similar`), `TMDB_READ_ACCESS_TOKEN` (only for a seed). `EMBED_MODEL` (default `gemini-embedding-001`) must match the model the API embeds queries with.
+**Required env vars:** `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY` (not needed with `--refresh-similar` or `--ratings`), `TMDB_READ_ACCESS_TOKEN` (only for a seed), `OMDB_API_KEY` (only with `--ratings`). `EMBED_MODEL` (default `gemini-embedding-001`) must match the model the API embeds queries with.
 
 ### Re-embedding the catalog (`--reembed`)
 
@@ -50,9 +51,13 @@ Title pages read each title's 20 nearest neighbours from `title_similarities` th
 
 After applying `0020`, run `go run . --refresh-similar` before `0021`, which points `similar_titles` at the table; pages built in between would get an empty row. Run it again if a seed or re-embed stops during this step.
 
+### IMDb and Rotten Tomatoes scores (`--ratings`)
+
+Title pages render each title's IMDb and Rotten Tomatoes scores from `movie_ratings` (migration `0023`) at build time, so no page view calls OMDb. `--ratings` looks up titles never checked, most popular first, then titles checked over 25 days ago, oldest first, by title, release year and type. It saves each answer as it arrives, including a title OMDb has no scores for, which waits 25 days like the rest. A run makes at most 900 lookups, under the free key's 1,000 a day, and stops cleanly when OMDb reports the daily limit. A failed lookup is skipped and retried on the next run. The run fails when OMDb rejects the key, five lookups in a row fail, every lookup fails, a write to Supabase fails, or the quota is already spent when it starts. At 900 lookups a month, each title in a catalog of about 2,000 is refreshed every two to three months.
+
 ## Monthly freshness (.github/workflows/refresh-catalog.yml)
 
-A scheduled GitHub Actions workflow runs the seeder in `recent` mode **monthly** (English + Korean) to ingest new releases (upserts, so no duplicates). Add `TMDB_READ_ACCESS_TOKEN`, `GEMINI_API_KEY`, `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as repository secrets (Settings > Secrets and variables > Actions), then it runs automatically or on demand via "Run workflow" in the Actions tab.
+A scheduled GitHub Actions workflow runs the seeder in `recent` mode **monthly** (English + Korean) to ingest new releases (upserts, so no duplicates). It then runs `--ratings`. Add `TMDB_READ_ACCESS_TOKEN`, `GEMINI_API_KEY`, `OMDB_API_KEY`, `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as repository secrets (Settings > Secrets and variables > Actions), then it runs automatically or on demand via "Run workflow" in the Actions tab.
 
 ## backfill_details.ts
 

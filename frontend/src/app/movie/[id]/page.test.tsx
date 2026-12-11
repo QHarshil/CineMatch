@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/toast";
 import { arrival, darkSeries } from "@/test/fixtures";
-import type { Movie } from "@/types/movie";
+import type { Movie, MovieDetail } from "@/types/movie";
 import MovieDetailPage, { dynamicParams, generateStaticParams, revalidate } from "./page";
 
 /**
@@ -39,7 +39,7 @@ function catalogStub() {
 }
 
 const catalog = vi.hoisted(() => ({
-  title: null as Movie | null,
+  title: null as Movie | MovieDetail | null,
   pages: [] as unknown[][],
   rpcs: {} as Record<string, unknown[]>,
   failingRpcs: [] as string[],
@@ -62,7 +62,6 @@ vi.mock("@/lib/auth-context", () => ({
 }));
 
 vi.mock("@/lib/api", () => ({
-  fetchMovieRatings: vi.fn(async () => ({ imdb_rating: null, rt_rating: null })),
   fetchInteractionState: vi.fn(),
   toggleInteraction: vi.fn(),
   submitRating: vi.fn(),
@@ -86,6 +85,21 @@ describe("MovieDetailPage", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Arrival");
     expect(screen.getByText(arrival.overview)).toBeInTheDocument();
     expect(screen.getByText("Science Fiction")).toBeInTheDocument();
+  });
+
+  it.each([
+    { ratings: { imdb_rating: 8.8, rt_rating: 87 }, shown: ["8.8", "87%"], hidden: [] },
+    { ratings: { imdb_rating: 7, rt_rating: null }, shown: ["7.0"], hidden: ["RT"] },
+    { ratings: { imdb_rating: 0, rt_rating: null }, shown: ["0.0"], hidden: ["RT"] },
+    { ratings: { imdb_rating: 6.1, rt_rating: 0 }, shown: ["6.1", "0%"], hidden: [] },
+    { ratings: { imdb_rating: null, rt_rating: null }, shown: [], hidden: ["IMDb", "RT"] },
+    { ratings: null, shown: [], hidden: ["IMDb", "RT"] },
+  ])("renders stored scores $ratings into the page", async ({ ratings, shown, hidden }) => {
+    catalog.title = { ...arrival, movie_ratings: ratings };
+    renderPage(await MovieDetailPage({ params: Promise.resolve({ id: arrival.id }) }));
+
+    for (const text of shown) expect(screen.getByText(text)).toBeInTheDocument();
+    for (const text of hidden) expect(screen.queryByText(text)).not.toBeInTheDocument();
   });
 
   it("shows what fans also liked with the MovieLens notice", async () => {

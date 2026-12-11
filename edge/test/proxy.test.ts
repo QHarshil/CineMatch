@@ -39,6 +39,7 @@ describe("path allowlist", () => {
     "/movies/not-a-uuid/ratings",
     "/movies/zzz",
     `/movies/${MOVIE_ID}/cast`,
+    `/movies/${MOVIE_ID}/ratings`,
   ])("answers %s with 404 at the edge", async (path) => {
     const upstream = mockUpstream();
     const worker = await loadWorker();
@@ -81,10 +82,10 @@ describe("path allowlist", () => {
     const response = await send(
       worker,
       testEnv(serviceAccount),
-      apiRequest(`/movies/${MOVIE_ID.toUpperCase()}/ratings?x=1`, { headers: { Authorization: "Bearer user" } }),
+      apiRequest(`/movies/${MOVIE_ID.toUpperCase()}?x=1`, { headers: { Authorization: "Bearer user" } }),
     );
     expect(response.status).toBe(200);
-    expect(upstream.forwarded[0]?.url).toBe(`${BACKEND_URL}/movies/${MOVIE_ID}/ratings?x=1`);
+    expect(upstream.forwarded[0]?.url).toBe(`${BACKEND_URL}/movies/${MOVIE_ID}?x=1`);
   });
 
   it("forwards uncached routes with the query intact and the backend as token audience", async () => {

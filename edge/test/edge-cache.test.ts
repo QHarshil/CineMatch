@@ -193,7 +193,7 @@ describe("edge cache", () => {
   it("does not cache a 200 without Cache-Control", async () => {
     const upstream = mockUpstream({ origin: () => Response.json({ ok: true }) });
     const worker = await loadWorker();
-    const path = `/movies/${MOVIE_ID}/ratings`;
+    const path = `/movies/${MOVIE_ID}`;
     await send(worker, testEnv(serviceAccount), apiRequest(path, { host: WORKERS_DEV }));
     await send(worker, testEnv(serviceAccount), apiRequest(path, { host: WORKERS_DEV }));
     expect(upstream.forwarded).toHaveLength(2);

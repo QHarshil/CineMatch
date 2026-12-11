@@ -8,7 +8,6 @@ describe("resolveRoute", () => {
     "/health",
     "/movies",
     `/movies/${MOVIE_ID}`,
-    `/movies/${MOVIE_ID}/ratings`,
     "/search",
     "/discover",
     "/recommend",
@@ -31,6 +30,7 @@ describe("resolveRoute", () => {
     "/movies/123",
     `/movies/${MOVIE_ID}x`,
     `/movies/${MOVIE_ID}/cast`,
+    `/movies/${MOVIE_ID}/ratings`,
     "/movies/not-a-uuid/ratings",
     "/assistant/usage/extra",
     "/assistant/preferences",
@@ -46,7 +46,7 @@ describe("resolveRoute", () => {
 
   it("lowercases movie IDs so case variants share a cache key", () => {
     const upper = MOVIE_ID.toUpperCase();
-    expect(resolveRoute(`/movies/${upper}/ratings`)).toMatchObject({ path: `/movies/${MOVIE_ID}/ratings` });
+    expect(resolveRoute(`/movies/${upper}`)).toMatchObject({ path: `/movies/${MOVIE_ID}` });
   });
 
   it("lists cache params sorted, so normalized keys come out sorted", () => {
@@ -57,7 +57,7 @@ describe("resolveRoute", () => {
   });
 
   it("marks only the public reads as cacheable", () => {
-    const cacheable = ["/movies", `/movies/${MOVIE_ID}`, `/movies/${MOVIE_ID}/ratings`, "/search", "/discover"];
+    const cacheable = ["/movies", `/movies/${MOVIE_ID}`, "/search", "/discover"];
     const uncached = [
       "/health",
       "/recommend",

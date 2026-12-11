@@ -6,6 +6,7 @@ import {
   browseTitles,
   catalogGenres,
   fansAlsoLiked,
+  movieById,
   nearestTitles,
   similarMovies,
 } from "./catalog";
@@ -94,6 +95,15 @@ describe("catalog", () => {
     const selects = queries.flatMap((q) => q.calls.filter(([m]) => m === "select").map(([, columns]) => columns));
     expect(selects).toEqual(["title"]);
     expect(queries.some((q) => q.table === "rpc:match_movies")).toBe(false);
+  });
+
+  it("reads a title and its stored scores in one request", async () => {
+    const stored = { ...arrival, movie_ratings: { imdb_rating: 7.9, rt_rating: 94 } };
+    const { db, queries } = fakeClient(() => stored);
+    expect(await movieById(db, arrival.id)).toEqual(stored);
+    expect(queries).toHaveLength(1);
+    expect(has(queries[0].calls, "select", `${MOVIE_FIELDS},movie_ratings(imdb_rating,rt_rating)`)).toBe(true);
+    expect(has(queries[0].calls, "eq", "id", arrival.id)).toBe(true);
   });
 
   it("returns full rows for similar titles in similarity order", async () => {

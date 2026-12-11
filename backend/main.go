@@ -21,7 +21,6 @@ import (
 	"github.com/harshilc/cinematch-backend/handlers"
 	"github.com/harshilc/cinematch-backend/llm"
 	custommw "github.com/harshilc/cinematch-backend/middleware"
-	"github.com/harshilc/cinematch-backend/omdb"
 	"github.com/harshilc/cinematch-backend/ranker"
 	"github.com/harshilc/cinematch-backend/search"
 	"github.com/harshilc/cinematch-backend/telemetry"
@@ -85,16 +84,6 @@ func main() {
 	// Cache top 50 popular movies in memory, refreshed hourly.
 	// Serves as fallback when Supabase is temporarily unreachable.
 	popularCache := db.NewPopularMoviesCache(ctx, supabase, 1*time.Hour)
-
-	// OMDb supplies IMDb / Rotten Tomatoes scores that TMDB lacks. The key is
-	// optional: without it the ratings endpoint returns empty bodies.
-	var ratingsFetcher handlers.RatingsFetcher
-	if omdbKey := os.Getenv("OMDB_API_KEY"); omdbKey != "" {
-		ratingsFetcher = omdb.NewClient(omdbKey)
-	} else {
-		slog.Info("OMDB_API_KEY not set, movie ratings disabled")
-	}
-	ratingsCache := omdb.NewCache(24*time.Hour, 15*time.Minute)
 
 	titleSearch := search.NewService(supabase, newQueryEmbedder())
 	// Neighbour retrieval reads item_neighbors (migration 0018); off until the
@@ -185,7 +174,6 @@ func main() {
 	shortCache := custommw.PublicCache(time.Minute, 5*time.Minute)
 	r.With(shortCache).Get("/movies", handlers.ListMovies(supabase, popularCache))
 	r.With(custommw.PublicCache(time.Minute, time.Hour)).Get("/movies/{id}", handlers.GetMovieByID(supabase))
-	r.With(custommw.PublicCache(time.Hour, 24*time.Hour)).Get("/movies/{id}/ratings", handlers.GetMovieRatings(supabase, ratingsFetcher, ratingsCache))
 	r.With(custommw.SearchRateLimiter(), shortCache).Get("/search", handlers.SearchMovies(supabase, popularCache))
 	r.With(custommw.SearchRateLimiter(), shortCache).Get("/discover", handlers.DiscoverTitles(titleSearch, popularCache))
 

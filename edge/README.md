@@ -34,7 +34,6 @@ Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes r
 | `/health` | GET | default | no |
 | `/movies` | GET | default | origin s-maxage |
 | `/movies/{id}` | GET | default | origin s-maxage |
-| `/movies/{id}/ratings` | GET | default | origin s-maxage |
 | `/search` | GET | search | origin s-maxage |
 | `/discover` | GET | search | origin s-maxage |
 | `/recommend` | GET | recommend | no |
@@ -63,7 +62,7 @@ Counts are kept per Cloudflare location and are eventually consistent, so a clie
 
 ## Caching
 
-Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/movies/{id}/ratings`, `/search` and `/discover` are cached. A request carrying `Authorization` or `X-Authorization` always goes to the origin.
+Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/search` and `/discover` are cached. A request carrying `Authorization` or `X-Authorization` always goes to the origin.
 
 - **Key.** Only the params the handler reads are kept (`limit`, `offset` for `/movies`; `q`, `limit` for `/search`; `q`, `limit`, `type`, `genre`, `year_min`, `year_max`, `runtime_max`, `rating_min`, `lang` for `/discover`), first value wins as with Go's `Query().Get`, whitespace is collapsed, empty values are dropped, integer params (`limit`, `offset`, `year_min`, `year_max`, `runtime_max`) are rewritten in canonical decimal so `limit=020` and `limit=20` share an entry, and names are sorted. A non-numeric value for an integer param passes through so Go can reject it. The normalized query is also what the origin receives, so a cached body always matches its key and cache-busting params do not reach Cloud Run.
 - **What is stored.** Only what the origin marks shareable: a 200 without `Set-Cookie` whose `Cache-Control` has `s-maxage` above zero and no `no-store`, `private` or `no-cache`. The TTL is that `s-maxage`. Go sends `public, max-age=..., s-maxage=...` on cacheable catalog reads and `no-store` on fallbacks and errors, so a degraded response from the popular cache is never stored. The stored copy keeps the origin's `Cache-Control` for the browser on a hit.

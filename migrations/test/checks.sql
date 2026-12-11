@@ -984,3 +984,68 @@ exception when insufficient_privilege then null;
 end $$;
 do $$ begin perform set_config('request.jwt.claim.sub', '', false); end $$;
 reset role;
+
+-- Clients read movie_ratings, alongside movies, and only the service role
+-- writes it.
+do $$
+declare
+  client text;
+  priv text;
+begin
+  foreach client in array array['anon', 'authenticated'] loop
+    if not has_table_privilege(client, 'public.movie_ratings', 'select') then
+      raise exception '% cannot read public.movie_ratings', client;
+    end if;
+    foreach priv in array array['insert', 'update', 'delete', 'truncate'] loop
+      if has_table_privilege(client, 'public.movie_ratings', priv)
+         or (priv in ('insert', 'update') and has_any_column_privilege(client, 'public.movie_ratings', priv)) then
+        raise exception '% can % on public.movie_ratings', client, priv;
+      end if;
+    end loop;
+  end loop;
+  foreach priv in array array['select', 'insert', 'update', 'delete'] loop
+    if not has_table_privilege('service_role', 'public.movie_ratings', priv) then
+      raise exception 'service_role lost % on public.movie_ratings', priv;
+    end if;
+  end loop;
+end $$;
+
+-- An anon read sees a stored score, out-of-range scores are refused, and a
+-- deleted title takes its row with it.
+do $$
+declare
+  rated uuid;
+  seen numeric;
+begin
+  insert into public.movies (tmdb_id, media_type, title, genres)
+  values (990001, 'movie', 'Rated Title', '{}') returning id into rated;
+  insert into public.movie_ratings (movie_id, imdb_rating, rt_rating) values (rated, 8.8, 87);
+
+  set local role anon;
+  select imdb_rating into seen from public.movie_ratings where movie_id = rated;
+  reset role;
+  if seen is distinct from 8.8 then
+    raise exception 'anon read imdb_rating % instead of 8.8', seen;
+  end if;
+
+  begin
+    update public.movie_ratings set imdb_rating = 10.5 where movie_id = rated;
+    raise exception 'imdb_rating accepted 10.5';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.movie_ratings set rt_rating = 101 where movie_id = rated;
+    raise exception 'rt_rating accepted 101';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.movie_ratings set checked_at = null where movie_id = rated;
+    raise exception 'checked_at accepted null';
+  exception when not_null_violation then null;
+  end;
+
+  delete from public.movies where id = rated;
+  if exists (select 1 from public.movie_ratings where movie_id = rated) then
+    raise exception 'deleting a title left its movie_ratings row';
+  end if;
+end $$;

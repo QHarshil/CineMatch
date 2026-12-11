@@ -24,8 +24,9 @@ export const metadata: Metadata = {
 const DEFINITIONS = [
   {
     metric: "Weekly discoveries (north star)",
-    definition: "Visitor-days in the last 7 complete UTC days with at least one like, rating or save.",
-    why: "Liking, rating or saving a title takes a decision. Views and searches only show intent.",
+    definition:
+      "Visitor-days in the last 7 complete UTC days with at least one like, save or rating of 7 or more out of 10.",
+    why: "Liking, saving or rating a title highly means the visitor found one they wanted. Views and searches only show intent.",
   },
   {
     metric: "Visitor-days",
@@ -41,7 +42,7 @@ const DEFINITIONS = [
   {
     metric: "Discovery rate",
     definition: "Weekly discoveries divided by visitor-days.",
-    why: "Whether visits end in a like, rating or save, independent of traffic.",
+    why: "Whether visits end in a title the visitor wanted, independent of traffic.",
   },
   {
     metric: "Zero-result searches",

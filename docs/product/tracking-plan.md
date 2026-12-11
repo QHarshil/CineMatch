@@ -10,7 +10,7 @@ Every event also records the visitor-day hash, country, device class (mobile or 
 | `open` | a title card, search suggestion or assistant pick is clicked | the list, below | | index in the list | |
 | `search` | search results arrive | `browse`, `search-bar:inline`, `search-bar:hero`, `search-bar:header` | retrieval mode on `browse` | | results |
 | `like`, `dislike`, `watch`, `skip` | an interaction is added, not removed | `title`, `assistant` (like and dislike only) | | | |
-| `rate` | a rating is saved | `title` | | | score, 1 to 10 |
+| `rate` | a rating is saved | `title` | | | score, 1 to 10; 7 or more counts as a discovery |
 | `assistant` | an assistant run finishes | | run status | | picks shown |
 | `signin_start` | a magic link is sent | | `email` | | |
 | `signin_done` | a magic link lands, or guest sign-in succeeds | | `email`, `guest` | | |

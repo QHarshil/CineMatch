@@ -11,7 +11,7 @@ import { truncatedAddress } from "./clientip";
  *   blob2   surface           blob6  "mobile" or "desktop"
  *   blob3   detail            blob7  "1" when signed in
  *   blob4   country           blob8  referrer host, on views only
- *   double1 position in a list, double2 count (search results)
+ *   double1 position in a list, double2 count (search results, rating score, assistant picks shown)
  */
 
 export const EVENT_NAMES = new Set([
@@ -32,8 +32,13 @@ export const EVENT_NAMES = new Set([
   "assistant",
 ]);
 
-/** Events that count toward the north star: a like, rating or save. */
-export const DISCOVERY_EVENTS = ["save", "like", "rate"] as const;
+/**
+ * What counts toward the north star: a like, a save or a rating at or above
+ * MIN_DISCOVERY_RATING out of 10. A low rating means the visitor did not want
+ * the title. Rate events carry the score in double2.
+ */
+export const DISCOVERY_EVENTS = ["save", "like"] as const;
+export const MIN_DISCOVERY_RATING = 7;
 
 export const MAX_EVENTS_BODY_BYTES = 4096;
 export const MAX_EVENTS_PER_BATCH = 20;

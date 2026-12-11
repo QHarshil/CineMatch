@@ -1,4 +1,4 @@
-import { DISCOVERY_EVENTS } from "./events";
+import { DISCOVERY_EVENTS, MIN_DISCOVERY_RATING } from "./events";
 
 /** Must match the dataset in wrangler.toml. */
 export const EVENTS_DATASET = "cinematch_events";
@@ -76,7 +76,7 @@ export interface ProductSnapshot {
   automatedShare: number | null;
 }
 
-const DISCOVERY_LIST = DISCOVERY_EVENTS.map((name) => `'${name}'`).join(", ");
+const DISCOVERY = `(blob1 IN (${DISCOVERY_EVENTS.map((name) => `'${name}'`).join(", ")}) OR (blob1 = 'rate' AND double2 >= ${MIN_DISCOVERY_RATING}))`;
 const PEOPLE = "blob5 = '' AND index1 != ''";
 
 // count() and countIf() are weighted for sampling by the API. count(DISTINCT) is
@@ -92,7 +92,7 @@ const DAILY_VISITORS = `
 const DAILY_DISCOVERERS = `
   SELECT ${UTC_DAY} AS utc_day, count(DISTINCT index1) AS discoverers
   FROM ${EVENTS_TABLE}
-  WHERE timestamp >= $from AND ${PEOPLE} AND blob1 IN (${DISCOVERY_LIST})
+  WHERE timestamp >= $from AND ${PEOPLE} AND ${DISCOVERY}
   GROUP BY ${UTC_DAY}`;
 
 const WEEK_OPENERS = `

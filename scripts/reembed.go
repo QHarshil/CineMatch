@@ -36,7 +36,8 @@ const tasteVectorPageSize = 1000
 // its batch returns, so a stopped run restarts with the rows it had not
 // reached. Once no row is left it rebuilds every stored taste vector, which
 // averages catalog vectors and would otherwise stay in the old space until the
-// user's next like. dryRun counts the work and embeds nothing.
+// user's next like, and then the stored similar titles. dryRun counts the
+// work and embeds nothing.
 func reembedCatalog(ctx context.Context, catalog *catalogClient, embedder *documentEmbedder, model string, dryRun bool) error {
 	pending, err := catalog.countPendingMovies(ctx, model)
 	if err != nil {
@@ -87,7 +88,10 @@ func reembedCatalog(ctx context.Context, catalog *catalogClient, embedder *docum
 		}
 	}
 	slog.Info("catalog re-embedded", "rows", done, "model", model)
-	return refreshTasteVectors(ctx, catalog)
+	if err := refreshTasteVectors(ctx, catalog); err != nil {
+		return err
+	}
+	return refreshSimilarTitles(ctx, catalog)
 }
 
 // refreshTasteVectors rebuilds every stored taste vector from the current

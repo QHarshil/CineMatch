@@ -32,6 +32,20 @@ type fakePostgREST struct {
 	refreshed   []string
 	saves       int
 	ignoreSaves bool
+	// similar lists, in order, the titles refresh_title_similarities covered;
+	// similarCalls counts its calls, and failSimilarCall fails that call.
+	similar         []string
+	similarCalls    int
+	failSimilarCall int
+}
+
+func (f *fakePostgREST) sortedIDs() []string {
+	ids := make([]string, 0, len(f.movies))
+	for id := range f.movies {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func newFakePostgREST(t *testing.T, movieCount int, users ...string) *fakePostgREST {
@@ -117,6 +131,35 @@ func (f *fakePostgREST) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.refreshed = append(f.refreshed, body.UserID)
 		_, _ = w.Write([]byte("true"))
+	case r.Method == http.MethodPost && r.URL.Path == "/rest/v1/rpc/refresh_title_similarities":
+		var body struct {
+			After *string `json:"p_after"`
+			Limit int     `json:"p_limit"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			f.t.Errorf("decoding refresh_title_similarities: %v", err)
+		}
+		f.similarCalls++
+		if f.similarCalls == f.failSimilarCall {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"code":"57014","message":"canceling statement due to statement timeout"}`))
+			return
+		}
+		if body.Limit != similarTitlesBatch {
+			f.t.Errorf("p_limit = %d, want %d", body.Limit, similarTitlesBatch)
+		}
+		var batch []string
+		for _, id := range f.sortedIDs() {
+			if (body.After == nil || id > *body.After) && len(batch) < body.Limit {
+				batch = append(batch, id)
+			}
+		}
+		if len(batch) == 0 {
+			_, _ = w.Write([]byte("null"))
+			return
+		}
+		f.similar = append(f.similar, batch...)
+		_ = json.NewEncoder(w).Encode(batch[len(batch)-1])
 	default:
 		f.t.Errorf("unexpected %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotFound)
@@ -148,8 +191,9 @@ func TestReembedResumesAfterQuotaAndRebuildsTasteVectors(t *testing.T) {
 	if got := len(db.pending(defaultEmbeddingModel)); got != 140 {
 		t.Errorf("pending after the first run = %d, want 140", got)
 	}
-	if len(db.refreshed) != 0 {
-		t.Errorf("taste vectors rebuilt before the catalog finished: %v", db.refreshed)
+	if len(db.refreshed) != 0 || db.similarCalls != 0 {
+		t.Errorf("rebuilt %d taste vectors and made %d similar-title calls before the catalog finished",
+			len(db.refreshed), db.similarCalls)
 	}
 
 	healthy := &fakeGemini{t: t}
@@ -168,6 +212,9 @@ func TestReembedResumesAfterQuotaAndRebuildsTasteVectors(t *testing.T) {
 	}
 	if strings.Join(db.refreshed, ",") != "u1,u2,u3" {
 		t.Errorf("refreshed = %v, want every stored taste vector", db.refreshed)
+	}
+	if !slices.Equal(db.similar, db.sortedIDs()) {
+		t.Errorf("similar titles refreshed for %d of 250 titles", len(db.similar))
 	}
 
 	// Nothing left: a third run embeds nothing and still rebuilds the vectors.
@@ -207,8 +254,9 @@ func TestReembedDryRunWritesNothing(t *testing.T) {
 	if err := reembedCatalog(context.Background(), testCatalog(t, db), testEmbedder(t, gemini), defaultEmbeddingModel, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(gemini.batches) != 0 || db.saves != 0 || len(db.refreshed) != 0 {
-		t.Errorf("dry run made %d Gemini calls, %d saves, %d refreshes", len(gemini.batches), db.saves, len(db.refreshed))
+	if len(gemini.batches) != 0 || db.saves != 0 || len(db.refreshed) != 0 || db.similarCalls != 0 {
+		t.Errorf("dry run made %d Gemini calls, %d saves, %d taste-vector and %d similar-title refreshes",
+			len(gemini.batches), db.saves, len(db.refreshed), db.similarCalls)
 	}
 }
 

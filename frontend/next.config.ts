@@ -36,6 +36,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Title pages are built once per deploy, and a failed catalog read fails
+  // its page. Retrying first keeps one dropped request from failing all 2,060.
+  experimental: {
+    staticGenerationRetryCount: 3,
+  },
   // TMDB resizes images on its own CDN, so the loader requests its widths
   // directly and no image goes through Vercel's optimizer.
   images: {

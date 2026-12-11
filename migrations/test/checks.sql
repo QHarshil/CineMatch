@@ -74,6 +74,155 @@ begin
   end if;
 end $$;
 
+-- title_similarities: clients cannot read or write the table or run the
+-- refresh.
+reset role;
+do $$
+declare
+  client text;
+begin
+  foreach client in array array['anon', 'authenticated'] loop
+    if has_table_privilege(client, 'public.title_similarities', 'select')
+       or has_table_privilege(client, 'public.title_similarities', 'insert')
+       or has_table_privilege(client, 'public.title_similarities', 'update')
+       or has_table_privilege(client, 'public.title_similarities', 'delete') then
+      raise exception '% has a privilege on title_similarities', client;
+    end if;
+    if has_function_privilege(client, 'public.refresh_title_similarities(uuid, integer)', 'execute') then
+      raise exception '% can execute refresh_title_similarities', client;
+    end if;
+  end loop;
+  if not has_function_privilege('service_role', 'public.refresh_title_similarities(uuid, integer)', 'execute') then
+    raise exception 'service_role cannot execute refresh_title_similarities';
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'public.title_similarities'::regclass) then
+    raise exception 'title_similarities has RLS off';
+  end if;
+end $$;
+
+-- Paging 7 titles at a time covers the 40 titles in 6 batches and then
+-- returns null. Each of the 39 titles with an embedding gets its 20 nearest
+-- by cosine distance, ranked 1 to 20 with similarity 1 - distance; title 40
+-- has none. Ordering by distance and then id keeps the HNSW index out of the
+-- reference query, so it is exact.
+set role service_role;
+do $$
+declare
+  after uuid;
+  last_id uuid;
+  batches integer := 0;
+  wrong integer;
+begin
+  loop
+    last_id := public.refresh_title_similarities(after, 7);
+    exit when last_id is null;
+    batches := batches + 1;
+    after := last_id;
+  end loop;
+  if batches <> 6 then raise exception '% batches for 40 titles at 7 a batch, want 6', batches; end if;
+  if (select count(*) from public.title_similarities) <> 39 * 20 then
+    raise exception 'title_similarities has % rows, want 780', (select count(*) from public.title_similarities);
+  end if;
+  if exists (select 1 from public.title_similarities t join public.movies m on m.id = t.movie_id where m.tmdb_id = 40) then
+    raise exception 'the title without an embedding got neighbours';
+  end if;
+
+  select count(*) into wrong
+  from public.movies s
+  where s.embedding is not null
+    and (select array_agg(t.neighbor_id order by t.rank) from public.title_similarities t where t.movie_id = s.id)
+        is distinct from
+        (select array_agg(e.id order by e.distance, e.id)
+         from (select m.id, m.embedding <=> s.embedding as distance
+               from public.movies m
+               where m.embedding is not null and m.id <> s.id
+               order by m.embedding <=> s.embedding, m.id
+               limit 20) e);
+  if wrong > 0 then raise exception '% titles have neighbours that are not their 20 nearest', wrong; end if;
+
+  select count(*) into wrong
+  from public.title_similarities t
+  join public.movies a on a.id = t.movie_id
+  join public.movies b on b.id = t.neighbor_id
+  where abs(t.similarity - (1 - (a.embedding <=> b.embedding))) > 1e-9;
+  if wrong > 0 then raise exception '% stored similarities are not 1 - cosine distance', wrong; end if;
+
+  if public.refresh_title_similarities(after, 7) is not null then
+    raise exception 'a refresh past the last title returned an id';
+  end if;
+end $$;
+
+-- A refresh replaces stale rows: title 1 copies title 2's vector and title 3
+-- loses its own, so 2 becomes 1's nearest at similarity 1 and 3 drops out of
+-- every list. Both vectors are restored for the checks that follow.
+create temporary table saved_vectors as
+  select id, embedding from public.movies where tmdb_id in (1, 3);
+do $$
+declare
+  t1 uuid := (select id from public.movies where tmdb_id = 1);
+  t2 uuid := (select id from public.movies where tmdb_id = 2);
+  t3 uuid := (select id from public.movies where tmdb_id = 3);
+  after uuid;
+  last_id uuid;
+  nearest record;
+begin
+  update public.movies set embedding = (select embedding from public.movies where id = t2) where id = t1;
+  update public.movies set embedding = null where id = t3;
+  loop
+    last_id := public.refresh_title_similarities(after, 50);
+    exit when last_id is null;
+    after := last_id;
+  end loop;
+  select neighbor_id, similarity into nearest from public.title_similarities where movie_id = t1 and rank = 1;
+  if nearest.neighbor_id <> t2 or abs(nearest.similarity - 1) > 1e-6 then
+    raise exception 'after the refresh title 1''s nearest is % at %', nearest.neighbor_id, nearest.similarity;
+  end if;
+  if exists (select 1 from public.title_similarities where t3 in (movie_id, neighbor_id)) then
+    raise exception 'title 3 kept rows after losing its embedding';
+  end if;
+  if (select count(*) from public.title_similarities) <> 38 * 20 then
+    raise exception 'title_similarities has % rows after the refresh, want 760', (select count(*) from public.title_similarities);
+  end if;
+
+  update public.movies m set embedding = s.embedding from saved_vectors s where m.id = s.id;
+  after := null;
+  loop
+    last_id := public.refresh_title_similarities(after, 50);
+    exit when last_id is null;
+    after := last_id;
+  end loop;
+  if (select count(*) from public.title_similarities) <> 39 * 20 then
+    raise exception 'restoring the vectors did not restore 780 rows';
+  end if;
+end $$;
+drop table saved_vectors;
+
+-- The batch size stays between 1 and 100.
+do $$
+declare
+  bad_limit integer;
+begin
+  foreach bad_limit in array array[0, 101, null] loop
+    begin
+      perform public.refresh_title_similarities(null, bad_limit);
+      raise exception 'p_limit % was accepted', bad_limit;
+    exception when others then
+      if sqlerrm not like 'p_limit must be between 1 and 100%' then raise; end if;
+    end;
+  end loop;
+end $$;
+
+-- similar_titles returns the stored neighbours in rank order.
+do $$
+declare
+  seed uuid := (select id from public.movies where tmdb_id = 1);
+begin
+  if (select array_agg(id order by ord) from public.similar_titles(seed, 20) with ordinality as s(id, title, genres, vote_average, poster_path, similarity, ord))
+     is distinct from (select array_agg(neighbor_id order by rank) from public.title_similarities where movie_id = seed) then
+    raise exception 'similar_titles does not follow the stored ranks';
+  end if;
+end $$;
+
 -- similar_titles: seed excluded, nearest first, count clamped to 1..20.
 set role anon;
 do $$

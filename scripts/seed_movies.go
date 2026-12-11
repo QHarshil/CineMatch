@@ -2,12 +2,14 @@
 // embeddings. It seeds movies and/or TV shows, restricted to a set of original
 // languages, in popularity order (initial seed) or by most recent release (the
 // freshness cron). With --reembed it re-embeds the existing catalog in place
-// instead.
+// instead. A seed or re-embed that writes vectors ends by recomputing each
+// title's stored similar titles; --refresh-similar does only that.
 //
 // Usage:
 //
 //	go run . [--dry-run] [--media movie|tv|both] [--mode popular|recent] [--count N] [--languages en,ko]
 //	go run . --reembed [--dry-run]
+//	go run . --refresh-similar
 //
 // Examples:
 //
@@ -16,8 +18,9 @@
 //	go run . --media both --languages en                    # English only
 //	go run . --reembed --dry-run                            # count rows not yet on EMBED_MODEL
 //
-// Required env vars: GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY, and
-// TMDB_READ_ACCESS_TOKEN except with --reembed. EMBED_MODEL defaults to
+// Required env vars: SUPABASE_URL and SUPABASE_SECRET_KEY; GEMINI_API_KEY
+// except with --refresh-similar; TMDB_READ_ACCESS_TOKEN for a seed. EMBED_MODEL
+// defaults to
 // gemini-embedding-001. Reads ../.env relative to the scripts/ directory, then
 // falls back to process environment.
 package main
@@ -125,7 +128,13 @@ func main() {
 	count := flag.Int("count", 500, "number of titles to fetch per media type (split across languages)")
 	languages := flag.String("languages", "en,ko", "comma-separated TMDB original-language codes to include")
 	reembed := flag.Bool("reembed", false, "re-embed every catalog row not yet embedded with EMBED_MODEL, in place; safe to stop and rerun")
+	refreshSimilar := flag.Bool("refresh-similar", false, "only recompute each title's stored similar titles from the current vectors")
 	flag.Parse()
+
+	if *refreshSimilar && (*reembed || *dryRun) {
+		slog.Error("--refresh-similar runs alone, without --reembed or --dry-run")
+		os.Exit(1)
+	}
 
 	mediaTypes, err := parseMediaTypes(*media)
 	if err != nil {
@@ -155,9 +164,13 @@ func main() {
 	if cfg.embedModel == "" {
 		cfg.embedModel = defaultEmbeddingModel
 	}
-	required := "GEMINI_API_KEY, SUPABASE_URL, SUPABASE_SECRET_KEY"
-	missing := cfg.geminiKey == "" || cfg.supabaseURL == "" || cfg.supabaseKey == ""
-	if !*reembed {
+	required := "SUPABASE_URL, SUPABASE_SECRET_KEY"
+	missing := cfg.supabaseURL == "" || cfg.supabaseKey == ""
+	if !*refreshSimilar {
+		required = "GEMINI_API_KEY, " + required
+		missing = missing || cfg.geminiKey == ""
+	}
+	if !*reembed && !*refreshSimilar {
 		required = "TMDB_READ_ACCESS_TOKEN, " + required
 		missing = missing || cfg.tmdbToken == ""
 	}
@@ -172,10 +185,19 @@ func main() {
 	defer stop()
 
 	client := &http.Client{Timeout: 30 * time.Second}
+	catalog := &catalogClient{client: client, baseURL: cfg.supabaseURL, key: cfg.supabaseKey}
+
+	if *refreshSimilar {
+		if err := refreshSimilarTitles(ctx, catalog); err != nil {
+			slog.Error("similar-title refresh stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	embedder := newDocumentEmbedder(client, cfg.geminiKey, cfg.embedModel)
 
 	if *reembed {
-		catalog := &catalogClient{client: client, baseURL: cfg.supabaseURL, key: cfg.supabaseKey}
 		if err := reembedCatalog(ctx, catalog, embedder, cfg.embedModel, *dryRun); err != nil {
 			slog.Error("re-embed stopped", "error", err)
 			if errors.Is(err, errRateLimited) {
@@ -239,6 +261,14 @@ func main() {
 	slog.Info("seed complete", "upserted", upserted)
 	if len(unembedded) > 0 {
 		slog.Warn("some titles were saved without embeddings; run go run . --reembed once the quota resets", "count", len(unembedded))
+	}
+	// Rows upserted without a vector keep the one they had, so only new
+	// vectors change anyone's neighbours.
+	if len(embedded) > 0 {
+		if err := refreshSimilarTitles(ctx, catalog); err != nil {
+			slog.Error("similar-title refresh stopped; rerun with --refresh-similar", "error", err)
+			os.Exit(1)
+		}
 	}
 }
 

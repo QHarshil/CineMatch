@@ -151,6 +151,10 @@ current release three steps depend on each other:
 - `0017` adds the assistant's preference tables and
   `purge_expired_session_facets`, which the maintenance workflow calls. Apply
   it before the backend that reads preferences; the live backend ignores it.
+- `0020` adds `title_similarities` and its refresh. Fill it with
+  `go run . --refresh-similar` in `scripts/` before applying `0021`, which
+  points `similar_titles` at the table. A title page built in between gets an
+  empty Similar Titles row.
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
 
@@ -258,9 +262,11 @@ browser is allowed to call the Worker once this is set and rebuilt.
 
 ## Catalog refresh
 
-`refresh-catalog.yml` adds new releases on the 1st of each month.
-`/movie/[id]` pages are built at deploy time, so a new title's page is a 404
-until the next production build. The workflow's last step requests that build
+`refresh-catalog.yml` adds new releases on the 1st of each month, and the
+seeder then recomputes every title's stored similar titles.
+`/movie/[id]` pages are built at deploy time and never regenerated, so a new
+title's page is a 404, and changed ratings and similar titles stay as they
+were, until the next production build. The workflow's last step requests that build
 through a Vercel deploy hook stored as the `VERCEL_DEPLOY_HOOK` repo secret.
 Deploy hooks need the Vercel project connected to its Git repository. Without
 the secret the step only warns, and a manual `vercel --prod` from the repo root
@@ -280,6 +286,35 @@ cron-job.org) pinging the backend's `/health` through the Worker every 10
 minutes. The ranker is private, so it warms on the first recommendation. Do not set
 `--min-instances 1`: a pinned warm instance is billed and would leave the free
 tier.
+
+## Supabase memory and disk IO
+
+The free Nano instance has 431 MB of RAM for Postgres and Supabase's own
+services, and Supabase's generated config gave Postgres 224 MB of
+`shared_buffers` for a 60 MB database. Most of that sat in swap, and swap
+reads count against the instance's disk IO budget, which is about 43 Mbps
+(5.4 MB/s) at baseline with a short daily burst. On 2026-12-05 the root disk
+read 2.3 MB/s while idle and 8 to 24 MB/s for minutes after a single title
+page rebuild, and Supabase warned that the budget was running out.
+
+Two changes followed. Title pages read stored neighbours and are built only at
+deploy (migrations 0020 and 0021, `--refresh-similar` in `scripts/`). And
+`shared_buffers` is overridden to 64 MB, which still holds the whole
+database; reads past it come from the OS page cache, which the kernel can drop
+without writing to swap:
+
+```bash
+supabase --experimental postgres-config get --remote=<project-ref>
+supabase --experimental postgres-config update --remote=<project-ref> --config shared_buffers=64MB --yes
+supabase --experimental postgres-config delete --remote=<project-ref> --config shared_buffers --yes
+```
+
+`update` and `delete` restart Postgres, which took about 10 s. The override
+also applies after a compute upgrade, so delete it when moving off Nano. The
+Prometheus endpoint at `/customer/v1/privileged/metrics` (basic auth
+`service_role` and the secret key) shows swap (`node_vmstat_pswpin`,
+`node_vmstat_pswpout`) and per-disk reads; its values refresh about once a
+minute, so compare samples a few minutes apart.
 
 ## Tracing
 

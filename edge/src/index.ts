@@ -10,7 +10,20 @@ import {
 } from "./cache";
 import { rateLimitSubject } from "./clientip";
 import { applyEdgeCors, parseAllowedOrigins, preflightResponse } from "./cors";
-import { MAX_EVENTS_BODY_BYTES, botReason, deviceClass, parseEventBatch, visitorHash, writeEvents } from "./events";
+import {
+  API_SOURCE,
+  MAX_EVENTS_BODY_BYTES,
+  acceptedWriteEvent,
+  accountHash,
+  botReason,
+  countingRefused,
+  deviceClass,
+  parseEventBatch,
+  verifiedAccountId,
+  visitorHash,
+  writeEvents,
+  type RequestContext,
+} from "./events";
 import { fetchOriginIdToken } from "./idtoken";
 import { readProductSnapshot, refreshProductSnapshot, saltFor } from "./metrics";
 import { ASSISTANT_RESTRICTED_MESSAGE, KEYWORD_ONLY_HEADER, geminiRestricted } from "./region";
@@ -31,6 +44,9 @@ const RATE_LIMITERS = {
 // Served by the Worker itself; Cloud Run has no such routes.
 const EVENTS_PATH = "/events";
 const METRICS_PATH = "/metrics";
+
+// API writes whose success the Worker records as product events.
+const COUNTED_WRITES = new Set(["POST /interactions", "PUT /ratings"]);
 
 // Bounded well under the 128 MB isolate limit.
 const responseLru = new ResponseLru(500, 8 * 1024 * 1024);
@@ -87,7 +103,11 @@ export default {
     const refusal = await spendOriginBudget(edge);
     if (refusal) return refusal;
     const upstream = await fetchOrigin(edge, route.path + url.search, body);
-    return upstream ?? edgeError(request, allowedOrigins, 502, "service unavailable");
+    if (!upstream) return edgeError(request, allowedOrigins, 502, "service unavailable");
+    if (upstream.status === 200 && countsWrite(edge)) {
+      ctx.waitUntil(countAcceptedWrite(edge, body, upstream.clone()));
+    }
+    return upstream;
   },
 
   async scheduled(controller, env): Promise<void> {
@@ -107,8 +127,8 @@ function rateLimited(request: Request, allowedOrigins: ReadonlySet<string>): Res
 
 /**
  * Writes a beacon's product events to Analytics Engine. Requests without an
- * allowed Origin get 403, and a browser sending Global Privacy Control gets
- * nothing written. Answers 204 whenever the batch is accepted, even if empty.
+ * allowed Origin get 403, and a browser that refuses counting gets nothing
+ * written. Answers 204 whenever the batch is accepted, even if empty.
  */
 async function acceptEvents(request: Request, env: Env, allowedOrigins: ReadonlySet<string>): Promise<Response> {
   if (request.method === "OPTIONS") return preflightResponse(request, allowedOrigins);
@@ -119,7 +139,7 @@ async function acceptEvents(request: Request, env: Env, allowedOrigins: Readonly
   if (!origin || !allowedOrigins.has(origin.toLowerCase())) {
     return edgeError(request, allowedOrigins, 403, "origin not allowed");
   }
-  if (request.headers.get("Sec-GPC") === "1") return noContent(request, allowedOrigins);
+  if (countingRefused(request.headers)) return noContent(request, allowedOrigins);
 
   const clientIp = request.headers.get("CF-Connecting-IP");
   if (!(await withinRateLimit(env, "events", clientIp))) return rateLimited(request, allowedOrigins);
@@ -130,22 +150,58 @@ async function acceptEvents(request: Request, env: Env, allowedOrigins: Readonly
   if (!batch) return edgeError(request, allowedOrigins, 400, "invalid event batch");
   if (batch.events.length === 0) return noContent(request, allowedOrigins);
 
-  let salt: string | null = null;
-  try {
-    salt = await saltFor(env.PRODUCT_KV, Date.now());
-  } catch (error) {
-    console.error("visitor salt read failed", { error: errorMessage(error) });
-  }
+  const salt = await todaysSalt(env);
   const userAgent = request.headers.get("User-Agent") ?? "";
   const visitor = salt && clientIp ? await visitorHash(salt, new URL(origin).host, clientIp, userAgent) : "";
+  writeEvents(env.EVENTS, batch, eventContext(request, visitor, ""));
+  return noContent(request, allowedOrigins);
+}
+
+/** Whether this is a write the Worker counts, from the site, by a browser that allows counting. */
+function countsWrite({ request, route, allowedOrigins }: EdgeRequest): boolean {
+  if (!COUNTED_WRITES.has(`${request.method} ${route.path}`) || countingRefused(request.headers)) return false;
+  const origin = request.headers.get("Origin");
+  return origin !== null && allowedOrigins.has(origin.toLowerCase());
+}
+
+/** Records an interaction or rating the backend accepted, keyed by the account so it counts once a day. */
+async function countAcceptedWrite(edge: EdgeRequest, requestBody: Uint8Array | null, reply: Response): Promise<void> {
+  const { request, route, env } = edge;
+  try {
+    const requestText = requestBody ? new TextDecoder().decode(requestBody) : "";
+    const event = acceptedWriteEvent(route.path, requestText, await reply.text());
+    if (!event) return;
+    const accountId = verifiedAccountId(request.headers);
+    const salt = accountId ? await todaysSalt(env) : null;
+    const account = salt ? await accountHash(salt, accountId) : "";
+    writeEvents(
+      env.EVENTS,
+      { events: [event], signedIn: true, referrer: "" },
+      eventContext(request, account, API_SOURCE),
+    );
+  } catch (error) {
+    console.error("api write count failed", { path: route.path, error: errorMessage(error) });
+  }
+}
+
+async function todaysSalt(env: Env): Promise<string | null> {
+  try {
+    return await saltFor(env.PRODUCT_KV, Date.now());
+  } catch (error) {
+    console.error("salt read failed", { error: errorMessage(error) });
+    return null;
+  }
+}
+
+function eventContext(request: Request, visitor: string, source: string): RequestContext {
   const country = request.cf?.country;
-  writeEvents(env.EVENTS, batch, {
+  return {
     visitor,
     country: typeof country === "string" ? country : "",
     bot: botReason(request.headers, request.cf?.asn),
     device: deviceClass(request.headers),
-  });
-  return noContent(request, allowedOrigins);
+    source,
+  };
 }
 
 /** The hourly product snapshot for the /product page. 503 until the cron has run once. */

@@ -1,14 +1,18 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { apiRequest, loadWorker, nextClientIp, send, startOfRateWindow, testEnv } from "./harness";
-import { SITE_ORIGIN, createServiceAccount, mockUpstream, type ServiceAccount } from "./upstream";
+import { MOVIE_ID, SITE_ORIGIN, createServiceAccount, mockUpstream, type ServiceAccount } from "./upstream";
 import { truncatedAddress } from "../src/clientip";
 import {
   MAX_EVENTS_BODY_BYTES,
   MAX_EVENTS_PER_BATCH,
+  acceptedWriteEvent,
+  accountHash,
   botReason,
+  countingRefused,
   deviceClass,
   parseEventBatch,
+  verifiedAccountId,
   visitorHash,
 } from "../src/events";
 import { utcDay } from "../src/metrics";
@@ -132,6 +136,78 @@ describe("deviceClass", () => {
   });
 });
 
+describe("acceptedWriteEvent", () => {
+  const event = (name: string, count = 0) => ({ name, surface: "", detail: "", position: 0, count });
+
+  it.each([
+    ["an added like", "/interactions", "", '{"action":"added","type":"like"}', event("like")],
+    ["an added dislike", "/interactions", "", '{"action":"added","type":"dislike"}', event("dislike")],
+    ["an added watch", "/interactions", "", '{"action":"added","type":"watch"}', event("watch")],
+    ["an added skip", "/interactions", "", '{"action":"added","type":"skip"}', event("skip")],
+    ["a removed like", "/interactions", "", '{"action":"removed","type":"like"}', null],
+    ["an unknown type", "/interactions", "", '{"action":"added","type":"view"}', null],
+    ["a saved rating", "/ratings", '{"movie_id":"m","score":8}', '{"action":"saved"}', event("rate", 8)],
+    ["the top score", "/ratings", '{"score":10}', '{"action":"saved"}', event("rate", 10)],
+    ["the lowest score", "/ratings", '{"score":1}', '{"action":"saved"}', event("rate", 1)],
+    ["a cleared rating", "/ratings", '{"movie_id":"m","score":0}', '{"action":"removed"}', null],
+    ["a rating reply other than saved", "/ratings", '{"score":8}', '{"action":"removed"}', null],
+    ["a score above 10", "/ratings", '{"score":11}', '{"action":"saved"}', null],
+    ["a fractional score", "/ratings", '{"score":7.5}', '{"action":"saved"}', null],
+    ["a score sent as text", "/ratings", '{"score":"9"}', '{"action":"saved"}', null],
+    ["an unreadable reply", "/interactions", "", "<html>", null],
+    ["another path", "/assistant/preferences/keep", "", '{"action":"added","type":"like"}', null],
+  ])("maps %s", (_label, path, requestBody, responseBody, expected) => {
+    expect(acceptedWriteEvent(path, requestBody, responseBody)).toEqual(expected);
+  });
+});
+
+describe("countingRefused", () => {
+  it.each([
+    [{ "Sec-GPC": "1" }, true],
+    [{ DNT: "1" }, true],
+    [{ "X-No-Count": "1" }, true],
+    [{ DNT: "0", "Sec-GPC": "0" }, false],
+    [{}, false],
+  ])("reads %j as %s", (headers, refused) => {
+    expect(countingRefused(new Headers(headers))).toBe(refused);
+  });
+});
+
+/** An unsigned token shaped like a Supabase access token. */
+function userToken(claims: Record<string, unknown>): string {
+  const encode = (value: object) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${encode({ alg: "ES256", typ: "JWT" })}.${encode(claims)}.c2lnbmF0dXJl`;
+}
+
+describe("accountHash", () => {
+  it("is stable for one day's salt and differs across salts and accounts", async () => {
+    const hash = await accountHash("salt-a", "alice");
+    expect(hash).toMatch(/^[0-9a-f]{16}$/);
+    expect(await accountHash("salt-a", "alice")).toBe(hash);
+    expect(await accountHash("salt-b", "alice")).not.toBe(hash);
+    expect(await accountHash("salt-a", "bob")).not.toBe(hash);
+  });
+});
+
+describe("verifiedAccountId", () => {
+  const alice = `Bearer ${userToken({ sub: "alice" })}`;
+  const bob = `Bearer ${userToken({ sub: "bob" })}`;
+
+  it.each([
+    ["Authorization", { Authorization: alice }, "alice"],
+    ["X-Authorization when Authorization is absent", { "X-Authorization": bob }, "bob"],
+    ["X-Authorization when Authorization is empty", { Authorization: "", "X-Authorization": bob }, "bob"],
+    ["the token when both headers carry it", { Authorization: alice, "X-Authorization": alice }, "alice"],
+    ["nothing when the headers carry different tokens", { Authorization: alice, "X-Authorization": bob }, ""],
+    ["nothing from a non-Bearer scheme", { Authorization: alice.replace("Bearer", "Basic") }, ""],
+    ["nothing from a malformed token", { Authorization: "Bearer not-a-jwt" }, ""],
+    ["nothing from a non-string subject", { Authorization: `Bearer ${userToken({ sub: 42 })}` }, ""],
+  ])("reads %s", (_label, headers, expected) => {
+    expect(verifiedAccountId(new Headers(headers))).toBe(expected);
+  });
+});
+
 describe("truncatedAddress", () => {
   it.each([
     ["203.0.113.77", "203.0.113.0/24"],
@@ -225,10 +301,10 @@ describe("POST /events", () => {
     expect(points).toEqual([
       {
         indexes: [visitor],
-        blobs: ["view", "/", "", "US", "", "desktop", "0", "news.ycombinator.com"],
+        blobs: ["view", "/", "", "US", "", "desktop", "0", "news.ycombinator.com", ""],
         doubles: [0, 0],
       },
-      { indexes: [visitor], blobs: ["open", "taste", "", "US", "", "desktop", "0", ""], doubles: [2, 0] },
+      { indexes: [visitor], blobs: ["open", "taste", "", "US", "", "desktop", "0", "", ""], doubles: [2, 0] },
     ]);
     expect(upstream.forwarded).toEqual([]);
     expect(upstream.issuedTokens).toEqual([]);
@@ -284,14 +360,14 @@ describe("POST /events", () => {
     expect(points).toEqual([]);
   });
 
-  it("writes nothing for a browser sending Global Privacy Control", async () => {
+  it.each([["Sec-GPC"], ["DNT"], ["X-No-Count"]])("writes nothing for a browser sending %s: 1", async (header) => {
     mockUpstream();
     const { dataset, points } = eventsSpy();
     const worker = await loadWorker();
     const response = await send(
       worker,
       testEnv(serviceAccount, { EVENTS: dataset }),
-      beacon(TWO_EVENTS, { "Sec-GPC": "1" }),
+      beacon(TWO_EVENTS, { [header]: "1" }),
     );
     expect(response.status).toBe(204);
     expect(points).toEqual([]);
@@ -336,6 +412,182 @@ describe("POST /events", () => {
     expect(limited.status).toBe(429);
     expect(points).toHaveLength(30);
   }, 20_000);
+});
+
+describe("accepted API writes", () => {
+  const ACCOUNT = "4b8a2c6e-1f3d-4e5a-9b7c-0d1e2f3a4b5c";
+
+  function write(
+    path: string,
+    method: string,
+    body: string,
+    headers: Record<string, string> = {},
+    cf: Record<string, unknown> = {},
+  ): Request {
+    const request = apiRequest(path, {
+      method,
+      body,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${userToken({ sub: ACCOUNT })}`,
+        Origin: SITE_ORIGIN,
+        ...HUMAN_HEADERS,
+        ...headers,
+      },
+    });
+    return new Request(request, { cf: { country: "CA", asn: 7922, ...cf } });
+  }
+
+  const LIKE = JSON.stringify({ movie_id: MOVIE_ID, type: "like" });
+  const ADDED = '{"action":"added","type":"like"}';
+
+  it("records a like the backend added under the account's hash, marked api, and passes the reply through", async () => {
+    mockUpstream({ origin: () => new Response(ADDED, { headers: { "Content-Type": "application/json" } }) });
+    await withTodaysSalt("api-salt");
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+
+    const response = await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset }),
+      write("/interactions", "POST", LIKE),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(ADDED);
+    const account = await accountHash("api-salt", ACCOUNT);
+    expect(points).toEqual([
+      { indexes: [account], blobs: ["like", "", "", "CA", "", "desktop", "1", "", "api"], doubles: [0, 0] },
+    ]);
+  });
+
+  it("gives one account the same hash from any browser or address", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    await withTodaysSalt("api-salt");
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    const environment = testEnv(serviceAccount, { EVENTS: dataset });
+    await send(
+      worker,
+      environment,
+      write("/interactions", "POST", LIKE, { "User-Agent": "Mozilla/5.0 Firefox/133.0" }),
+    );
+    await send(worker, environment, write("/interactions", "POST", LIKE, { "User-Agent": "Mozilla/5.0 Safari/18.1" }));
+    const account = await accountHash("api-salt", ACCOUNT);
+    expect(points.map((point) => point.indexes)).toEqual([[account], [account]]);
+  });
+
+  it("writes an empty index before the first salt exists", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    await env.PRODUCT_KV.delete(`salt:${utcDay(Date.now())}`);
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    await send(worker, testEnv(serviceAccount, { EVENTS: dataset }), write("/interactions", "POST", LIKE));
+    expect(points.map((point) => point.indexes)).toEqual([[""]]);
+  });
+
+  it("writes an empty index when the token has no subject", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    await withTodaysSalt("api-salt");
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset }),
+      write("/interactions", "POST", LIKE, { Authorization: `Bearer ${userToken({ role: "anon" })}` }),
+    );
+    expect(points.map((point) => point.indexes)).toEqual([[""]]);
+  });
+
+  it("tags a write from a crawler network", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset }),
+      write("/interactions", "POST", LIKE, {}, { asn: 32934 }),
+    );
+    expect(points.map((point) => point.blobs[4])).toEqual(["asn"]);
+  });
+
+  it("still answers the write when Analytics Engine fails", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    const failing = {
+      writeDataPoint: () => {
+        throw new Error("Analytics Engine unavailable");
+      },
+    } as AnalyticsEngineDataset;
+    const worker = await loadWorker();
+    const response = await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: failing }),
+      write("/interactions", "POST", LIKE),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(ADDED);
+  });
+
+  it("records a saved rating with its score", async () => {
+    mockUpstream({ origin: () => Response.json({ action: "saved" }) });
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset }),
+      write("/ratings", "PUT", JSON.stringify({ movie_id: MOVIE_ID, score: 9 })),
+    );
+    expect(points.map((point) => [point.blobs[0], point.blobs[8], point.doubles[1]])).toEqual([["rate", "api", 9]]);
+  });
+
+  it.each([
+    ["Sec-GPC", { "Sec-GPC": "1" }],
+    ["DNT", { DNT: "1" }],
+    ["X-No-Count", { "X-No-Count": "1" }],
+    ["another site", { Origin: "https://evil.example" }],
+  ])("records nothing for %s, and still forwards the write", async (_label, headers) => {
+    const upstream = mockUpstream({ origin: () => new Response(ADDED) });
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    const response = await send(
+      worker,
+      testEnv(serviceAccount, { EVENTS: dataset }),
+      write("/interactions", "POST", LIKE, headers),
+    );
+    expect(await response.text()).toBe(ADDED);
+    expect(upstream.forwarded).toHaveLength(1);
+    expect(points).toEqual([]);
+  });
+
+  it("records nothing without an Origin", async () => {
+    mockUpstream({ origin: () => new Response(ADDED) });
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    const request = write("/interactions", "POST", LIKE);
+    request.headers.delete("Origin");
+    await send(worker, testEnv(serviceAccount, { EVENTS: dataset }), request);
+    expect(points).toEqual([]);
+  });
+
+  it.each([
+    ["a failed write", "POST", 500, ADDED],
+    ["a 201 reply", "POST", 201, ADDED],
+    ["a read", "GET", 200, ADDED],
+  ])("records nothing for %s", async (_label, method, status, reply) => {
+    mockUpstream({ origin: () => new Response(reply, { status }) });
+    const { dataset, points } = eventsSpy();
+    const worker = await loadWorker();
+    const request =
+      method === "GET"
+        ? new Request(
+            apiRequest(`/interactions?movie_id=${MOVIE_ID}`, {
+              headers: { Authorization: "Bearer user", Origin: SITE_ORIGIN, ...HUMAN_HEADERS },
+            }),
+          )
+        : write("/interactions", method, LIKE);
+    await send(worker, testEnv(serviceAccount, { EVENTS: dataset }), request);
+    expect(points).toEqual([]);
+  });
 });
 
 describe("GET /metrics", () => {

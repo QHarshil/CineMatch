@@ -206,7 +206,7 @@ describe("rate limits", () => {
   ];
 
   it.each(tiers)(
-    "returns 429 past %i requests a minute in the %s tier",
+    "returns 429 in the %s tier past %i requests a minute",
     async (_tier, limit, request) => {
       mockUpstream();
       const worker = await loadWorker();

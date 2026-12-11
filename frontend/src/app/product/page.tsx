@@ -25,8 +25,8 @@ const DEFINITIONS = [
   {
     metric: "Weekly discoveries (north star)",
     definition:
-      "Visitor-days in the last 7 complete UTC days with at least one like, save or rating of 7 or more out of 10.",
-    why: "Liking, saving or rating a title highly means the visitor found one they wanted. Views and searches only show intent.",
+      "Signed-in accounts per day with a saved like, or a saved rating of 7 or more out of 10, summed over the last 7 complete UTC days.",
+    why: "Liking or rating a title highly means the visitor found one they wanted. Views and searches only show intent.",
   },
   {
     metric: "Visitor-days",
@@ -41,7 +41,8 @@ const DEFINITIONS = [
   },
   {
     metric: "Discovery rate",
-    definition: "Weekly discoveries divided by visitor-days.",
+    definition:
+      "Weekly discoveries divided by visitor-days. Discoveries count accounts and visitor-days count browsers, so one person on two browsers lowers the rate.",
     why: "Whether visits end in a title the visitor wanted, independent of traffic.",
   },
   {
@@ -96,7 +97,7 @@ export default async function ProductPage() {
 
       <section id="how-we-count" className="border-t border-border px-6 py-12 lg:px-8">
         <h2 className="font-heading text-2xl font-semibold uppercase tracking-tight text-foreground">
-          How visits are counted
+          How visits and discoveries are counted
         </h2>
         <ul className="mt-6 max-w-3xl list-disc space-y-2 pl-5 font-serif text-foreground">
           <li>No cookies. Nothing is stored in your browser to count you.</li>
@@ -106,12 +107,21 @@ export default async function ProductPage() {
             CineMatch, can link hashes across days or recompute one from an address.
           </li>
           <li>
-            Each event records the page or list it came from, your country, mobile or desktop, whether you are signed
-            in, and on a page view the site that linked here. Events are kept in Cloudflare Analytics Engine for three
-            months and used only to measure CineMatch.
+            Each event records what you did, the page or list it came from, details such as a list position or the
+            number of search results, your country, mobile or desktop, whether you are signed in, and on a page view the
+            site that linked here. Events are kept in Cloudflare Analytics Engine for three months and used only to
+            measure CineMatch.
+          </li>
+          <li>
+            When CineMatch saves your rating or a choice such as Like or Watched, it records the action and any score
+            under a hash of your account and the same daily value, with your country and device but no page or list.
+            Until that value is deleted, CineMatch could match these records to your account.
           </li>
           <li>Crawlers and scripts are tagged and left out of the counts above.</li>
-          <li>Browsers that send Global Privacy Control or Do Not Track are not counted.</li>
+          <li>
+            Browsers that send Global Privacy Control or Do Not Track, or that stop counting below, are not counted.
+            Nothing is recorded when they like, mark or rate a title.
+          </li>
         </ul>
         <div className="mt-6">
           <CountingToggle />

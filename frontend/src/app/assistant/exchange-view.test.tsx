@@ -1,10 +1,17 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { arrival } from "@/test/fixtures";
+import { toggleInteraction } from "@/lib/api";
 import { applyEvent, newExchange, type Exchange } from "@/lib/assistant-session";
+import { track } from "@/lib/telemetry";
 import { ExchangeView } from "./exchange-view";
 
 vi.mock("@/components/toast", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
+vi.mock("@/lib/telemetry", () => ({ track: vi.fn() }));
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  toggleInteraction: vi.fn(),
+}));
 
 const finished: Exchange = {
   ...newExchange("e1", "A slow-burn sci-fi that makes me think"),
@@ -46,6 +53,24 @@ describe("ExchangeView", () => {
     expect(screen.getByText("Strong match")).toBeInTheDocument();
     expect(screen.getByText(/1 grounded pick, 1 ungrounded blocked/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Like Arrival" })).toBeInTheDocument();
+  });
+
+  it("counts opening a pick", () => {
+    render(<ExchangeView exchange={finished} token="t" />);
+    fireEvent.click(screen.getByRole("link", { name: "Arrival" }));
+    expect(track).toHaveBeenCalledWith({ name: "open", surface: "assistant", position: 0 });
+  });
+
+  it.each([
+    ["added", [{ name: "like", surface: "assistant" }]],
+    ["removed", []],
+  ])("counts a like on a pick only when it is %s", async (action, expected) => {
+    vi.mocked(toggleInteraction).mockResolvedValue({ action } as Awaited<ReturnType<typeof toggleInteraction>>);
+    render(<ExchangeView exchange={finished} token="t" />);
+    fireEvent.click(screen.getByRole("button", { name: "Like Arrival" }));
+    await waitFor(() => expect(toggleInteraction).toHaveBeenCalledWith("t", arrival.id, "like"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Like Arrival" })).toBeEnabled());
+    expect(vi.mocked(track).mock.calls.map(([event]) => event)).toEqual(expected);
   });
 
   it("explains a daily-limit error without offering a retry", () => {

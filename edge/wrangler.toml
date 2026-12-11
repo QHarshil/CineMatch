@@ -45,6 +45,34 @@ name = "RATE_LIMIT_DEFAULT"
 namespace_id = "7105"
 simple = { limit = 60, period = 60 }
 
+# Product-event beacons. The browser sends one when the page is hidden, after
+# 15 s without an event, or at 20 events, so 30 a minute is generous.
+[[ratelimits]]
+name = "RATE_LIMIT_EVENTS"
+namespace_id = "7106"
+simple = { limit = 30, period = 60 }
+
+# One data point per product event. Free plan: 100,000 writes and 10,000
+# queries a day, three months of retention.
+[[analytics_engine_datasets]]
+binding = "EVENTS"
+dataset = "cinematch_events"
+
+# Lets the cron query the events dataset without an API token.
+[analytics]
+binding = "ANALYTICS_SQL"
+
+# Daily visitor-hash salts and the hourly product snapshot. No id: the first
+# Salts and the product snapshot.
+[[kv_namespaces]]
+binding = "PRODUCT_KV"
+id = "ca9335ee939b4e75b2aa259037684a75"
+
+# Rotates salts and rebuilds the product snapshot: 5 queries and at most 3
+# KV writes an hour.
+[triggers]
+crons = ["0 * * * *"]
+
 # One SQLite-backed object per UTC day holds the global origin budget.
 [[durable_objects.bindings]]
 name = "ORIGIN_BUDGET"

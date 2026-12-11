@@ -1,3 +1,4 @@
+import type { ProductSnapshot } from "@/lib/product-metrics";
 import type { Movie } from "@/types/movie";
 
 export const arrival: Movie = {
@@ -24,4 +25,28 @@ export const darkSeries: Movie = {
   genres: ["Mystery", "Drama"],
   release_year: 2017,
   vote_average: 8.4,
+};
+
+/** A week of product events, as the Worker's /metrics serves it. */
+export const SNAPSHOT: ProductSnapshot = {
+  generatedAt: "2026-12-11T15:00:00.000Z",
+  days: [
+    { day: "2026-12-09", visitors: 30, discoverers: 4 },
+    { day: "2026-12-10", visitors: 40, discoverers: 6 },
+    { day: "2026-12-11", visitors: 5, discoverers: 1 },
+  ],
+  week: {
+    start: "2026-12-04",
+    end: "2026-12-10",
+    visitorDays: 200,
+    discoveries: 24,
+    previousDiscoveries: 16,
+    opened: 90,
+  },
+  search: { searches: 80, zeroResultRate: 0.075 },
+  surfaces: [
+    { surface: "taste", opens: 30 },
+    { surface: "browse:search", opens: 12 },
+  ],
+  automatedShare: 0.25,
 };

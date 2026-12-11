@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { supabaseStub } from "@/test/supabase-stub";
 import { arrival, darkSeries } from "@/test/fixtures";
 import { discoverTitles } from "@/lib/api";
+import { track } from "@/lib/telemetry";
 import HomePage from "./page";
 
 vi.mock("@/lib/supabase-public", () => ({
@@ -16,6 +17,8 @@ vi.mock("@/lib/auth-context", () => ({
 vi.mock("@/lib/api", () => ({
   discoverTitles: vi.fn(),
 }));
+
+vi.mock("@/lib/telemetry", () => ({ track: vi.fn() }));
 
 const inception = {
   ...arrival,
@@ -57,5 +60,14 @@ describe("HomePage", () => {
     expect(screen.getAllByText(/try any description in the search bar/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/cos 0\./)).not.toBeInTheDocument();
     expect(screen.getByText("Trending Now")).toBeInTheDocument();
+  });
+
+  it("counts a title opened from a row with the row and its position", async () => {
+    vi.mocked(discoverTitles).mockRejectedValue(new Error("unreachable"));
+    render(await HomePage());
+
+    const row = screen.getByText("Trending Now").closest("section") as HTMLElement;
+    fireEvent.click(within(row).getAllByRole("link", { name: /dark/i })[0] as HTMLElement);
+    expect(track).toHaveBeenCalledWith({ name: "open", surface: "home:trending", position: 1 });
   });
 });

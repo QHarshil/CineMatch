@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AssistantRequestError, streamAssistant } from "@/lib/assistant-stream";
 import { applyEvent, newExchange, toTurns, type Exchange } from "@/lib/assistant-session";
 import { API_BASE, fetchAssistantUsage, type AssistantUsage } from "@/lib/api";
+import { track } from "@/lib/telemetry";
 
 /**
  * Owns the conversation, the live stream, and today's quota. Each chat has a
@@ -55,6 +56,7 @@ export function useAssistant(token: string | undefined) {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      let picksShown = 0;
       try {
         for await (const event of streamAssistant({
           apiBase: API_BASE,
@@ -64,7 +66,9 @@ export function useAssistant(token: string | undefined) {
           signal: controller.signal,
         })) {
           update((ex) => applyEvent(ex, event));
+          if (event.type === "picks") picksShown = event.data.picks.length;
           if (event.type === "done") {
+            track({ name: "assistant", detail: event.data.status, count: picksShown });
             setUsage((u) => (u ? { ...u, remaining: event.data.remaining_today, used: u.used + 1 } : u));
           }
         }

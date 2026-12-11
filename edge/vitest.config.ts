@@ -6,5 +6,6 @@ import { defineConfig } from "vitest/config";
 process.env.GCP_SA_KEY ??= "{}";
 
 export default defineConfig({
-  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.toml" } })],
+  // Tests inject a fake ANALYTICS_SQL, so the analytics binding needs no remote session.
+  plugins: [cloudflareTest({ remoteBindings: false, wrangler: { configPath: "./wrangler.toml" } })],
 });

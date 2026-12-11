@@ -1,6 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { track } from "@/lib/telemetry";
 import { MovieCard } from "./movie-card";
+
+vi.mock("@/lib/telemetry", () => ({ track: vi.fn() }));
 import { arrival, darkSeries } from "@/test/fixtures";
 
 describe("MovieCard", () => {
@@ -35,5 +38,16 @@ describe("MovieCard", () => {
 
     rerender(<MovieCard movie={arrival} sizes="180px" />);
     expect(screen.getByRole("img")).toHaveAttribute("loading", "lazy");
+  });
+
+  it("counts an open with its list and position, and only inside a list", () => {
+    const { rerender } = render(<MovieCard movie={arrival} sizes="180px" surface="home:trending" position={3} />);
+    fireEvent.click(screen.getByRole("link"));
+    expect(track).toHaveBeenCalledWith({ name: "open", surface: "home:trending", position: 3 });
+
+    vi.mocked(track).mockClear();
+    rerender(<MovieCard movie={arrival} sizes="180px" />);
+    fireEvent.click(screen.getByRole("link"));
+    expect(track).not.toHaveBeenCalled();
   });
 });

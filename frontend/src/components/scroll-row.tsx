@@ -15,9 +15,11 @@ interface ScrollRowProps {
   seeAllHref?: string;
   /** Extra content under each card, such as why it was recommended. */
   renderBelow?: (movie: Movie) => ReactNode;
+  /** Passed to each card for open events, such as home:trending. */
+  surface?: string;
 }
 
-export function ScrollRow({ title, movies, seeAllHref, renderBelow }: ScrollRowProps) {
+export function ScrollRow({ title, movies, seeAllHref, renderBelow, surface }: ScrollRowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -86,9 +88,9 @@ export function ScrollRow({ title, movies, seeAllHref, renderBelow }: ScrollRowP
           data-lenis-prevent-horizontal
           className="flex snap-x snap-mandatory gap-4 overflow-x-auto scrollbar-hide"
         >
-          {movies.map((movie) => (
+          {movies.map((movie, position) => (
             <div key={movie.id} className="w-[140px] shrink-0 snap-start sm:w-[160px] lg:w-[180px]">
-              <MovieCard movie={movie} sizes={ROW_CARD_SIZES} />
+              <MovieCard movie={movie} sizes={ROW_CARD_SIZES} surface={surface} position={position} />
               {renderBelow?.(movie)}
             </div>
           ))}

@@ -25,7 +25,7 @@ Worker (cinematch-edge)
 Cloud Run: BACKEND_URL
 ```
 
-Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes reach step 7. Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, 503, cache hits) carries CORS headers for allowed origins.
+`/events` and `/metrics` never reach Cloud Run. The Worker answers them with their own preflight, method check, rate limit and, for `/events`, a 4 KB body cap (see [Product events](#product-events)). Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes reach step 7. Origin responses pass through unchanged, including the `text/event-stream` body of `POST /assistant`, which is returned unread so each event reaches the browser as Go flushes it. Every response the Worker generates itself (404, 405, 413, 429, 502, 503, cache hits) carries CORS headers for allowed origins.
 
 ## Routes
 
@@ -43,6 +43,8 @@ Steps 1 to 6 never contact Cloud Run, so only cache misses and uncached routes r
 | `/assistant/usage` | GET | default | no |
 | `/assistant/preferences/forget` | POST | write | no |
 | `/assistant/preferences/keep` | POST | write | no |
+| `/events` | POST | events | Worker only, never forwarded |
+| `/metrics` | GET | default | Worker only, browser `max-age=300` |
 
 `{id}` must be a UUID; it is lowercased before forwarding so case variants share a cache key. `/lab/*` returns 404 until the lab service is deployed IAM-only.
 
@@ -56,6 +58,7 @@ One [rate limiting binding](https://developers.cloudflare.com/workers/runtime-ap
 | recommend | 10 | `/recommend` |
 | write | 20 | POST `/interactions`, PUT `/ratings`, POST `/assistant/preferences/forget` and `/keep` |
 | search | 30 | `/search`, `/discover` |
+| events | 30 | POST `/events` |
 | default | 60 | everything else |
 
 Counts are kept per Cloudflare location and are eventually consistent, so a client spread across locations can exceed a limit briefly. Each tier matches the Go limiter for the same routes, and the default tier matches Go's global `RATE_LIMIT_RPM` of 60, so a request Go would refuse is refused at the edge before Cloud Run bills for it. Preflights are answered before the rate limit and never reach Cloud Run.
@@ -86,6 +89,19 @@ The count lives in a SQLite-backed Durable Object, one instance per UTC date (`g
 
 The audience must be the `run.app` URL; Cloud Run does not accept a custom domain as `aud`. Logs carry the route and an error message, never request bodies, tokens or key material.
 
+## Product events
+
+`POST /events` takes a batch of up to 20 events (4 KB) from the frontend's `src/lib/telemetry.ts` and writes one [Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/) data point per event to the `cinematch_events` dataset. The data point layout is at the top of `src/events.ts`. Nothing reaches Cloud Run or Supabase.
+
+- **Visitor.** The index is the first 64 bits of SHA-256 over a daily random salt, the site host, the IP truncated to /24 (IPv4) or /48 (IPv6), and the User-Agent. The salt is stored in KV and expires 10 minutes after its UTC day ends. After that, nobody can join hashes across days or recompute one from an address. Until the cron writes the first salt, events are written with an empty index.
+- **Refused.** Origins outside `ALLOWED_ORIGINS` get 403. A request with `Sec-GPC: 1` gets 204 and nothing is written.
+- **Bots.** Crawler User-Agents, crawler ASNs and requests without `Accept-Language` are written with a reason in `blob5` and left out at query time.
+- **Trust.** Events come from browsers, so a script can forge them, each beacon with a new User-Agent and so a new visitor. The rate limit holds one address to 600 data points a minute. Treat the numbers as a product signal, not an audited count.
+
+The cron (`0 * * * *`) writes today's and tomorrow's salts, then runs five queries through the `ANALYTICS_SQL` binding and stores the result in KV as one JSON snapshot (`src/metrics.ts`). If a query fails, the previous snapshot stays. `GET /metrics` serves that snapshot, or 503 with `Retry-After: 3600` before the first run. The frontend's `/product` page renders it.
+
+The binding speaks the [Analytics SQL API](https://developers.cloudflare.com/analytics/sql-api/) dialect, which differs from the older Analytics Engine SQL endpoint: the dataset is `events.analyticsEngine.cinematch_events`, the binding supplies the account scope, every query needs a lower `timestamp` bound, and `max()` and `min()` are refused. `count()` and `countIf()` are weighted for sampling by the API. `count(DISTINCT index1)` is not, but Analytics Engine samples per index, so only a visitor hash with many events in a day can lose any. `test/metrics.test.ts` checks each query against these rules. The fake binding in the tests cannot run SQL, so check the first live snapshot after a deploy that changes a query.
+
 ## Free-plan limits it relies on
 
 From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/):
@@ -97,6 +113,8 @@ From [Workers limits](https://developers.cloudflare.com/workers/platform/limits/
 
 From [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), the Free plan includes SQLite-backed Durable Objects only, with 100,000 requests, 13,000 GB-s of duration, 5 million rows read and 100,000 rows written a day, and 5 GB stored in total. Past a limit, operations fail with an error; the limits reset at 00:00 UTC. The budget uses one request, one row read and at most one row written per forward, and Worker requests are capped at 100,000 a day, so it stays inside all of them.
 
+From [Analytics Engine pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/), the Free plan includes 100,000 data points written and 10,000 read queries a day. The cron uses 120 queries a day. One client at the events rate limit can write 600 data points a minute, so a flood can use up the day's writes; nothing is billed on the Free plan, and that day's numbers come out low. [KV](https://developers.cloudflare.com/kv/platform/pricing/) on Free allows 100,000 reads and 1,000 writes a day; the cron writes about 25 times a day, and isolates cache the salt for the day and the snapshot for 5 minutes.
+
 ## Configuration
 
 | Name | Kind | Value |
@@ -106,7 +124,9 @@ From [Durable Objects pricing](https://developers.cloudflare.com/durable-objects
 | `ORIGIN_DAILY_BUDGET` | var | requests forwarded to Cloud Run per UTC day; `8000` |
 | `GCP_SA_KEY` | secret | service-account key JSON |
 
-`wrangler.toml` holds `.invalid` placeholders, so a deploy that omits the real values fails closed with 502. The five `namespace_id` values must be unique within the Cloudflare account.
+`wrangler.toml` holds `.invalid` placeholders, so a deploy that omits the real values fails closed with 502. The six `namespace_id` values must be unique within the Cloudflare account.
+
+Bindings besides the rate limiters: `EVENTS` (Analytics Engine dataset `cinematch_events`), `ANALYTICS_SQL` (queries that dataset without an API token), `PRODUCT_KV` (salts and the snapshot) and `ORIGIN_BUDGET` (Durable Object).
 
 ## Tests
 
@@ -131,4 +151,4 @@ npx wrangler deploy \
   --var ALLOWED_ORIGINS:https://<site origin>
 ```
 
-The first deploy applies the `v1` migration that creates the `OriginBudget` Durable Object class. Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.
+The first deploy applies the `v1` migration that creates the `OriginBudget` Durable Object class. Analytics Engine must be enabled once for the account in the Cloudflare dashboard, or the deploy fails with code 10089; it creates the dataset on the first write. Then point the frontend's API base URL at the Worker and redeploy Cloud Run with `--no-allow-unauthenticated`.

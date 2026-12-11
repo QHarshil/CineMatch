@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Fraunces, Newsreader, Inter, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
 import { Header } from "@/components/header";
+import { PageViewTracker } from "@/components/page-view-tracker";
 import { ToastProvider } from "@/components/toast";
 import "./globals.css";
 
@@ -59,6 +60,7 @@ export default function RootLayout({
         <AuthProvider>
           <ToastProvider>
             <Header />
+            <PageViewTracker />
             <main className="flex-1">{children}</main>
           </ToastProvider>
         </AuthProvider>

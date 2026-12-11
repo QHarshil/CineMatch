@@ -7,6 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { searchMovies } from "@/lib/api";
+import { track } from "@/lib/telemetry";
 import { tmdbImage } from "@/lib/tmdb-image";
 import type { Movie } from "@/types/movie";
 
@@ -39,6 +40,7 @@ export function SearchBar({ initialQuery = "", variant = "inline" }: SearchBarPr
       searchMovies(trimmed, 6)
         .then((movies) => {
           if (abortController.signal.aborted) return;
+          track({ name: "search", surface: `search-bar:${variant}`, count: movies.length });
           setResults(movies);
           setOpen(movies.length > 0);
         })
@@ -54,7 +56,7 @@ export function SearchBar({ initialQuery = "", variant = "inline" }: SearchBarPr
       clearTimeout(timer);
       abortController.abort();
     };
-  }, [trimmed]);
+  }, [trimmed, variant]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -117,11 +119,12 @@ export function SearchBar({ initialQuery = "", variant = "inline" }: SearchBarPr
 
       {showDropdown && (
         <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden border border-border bg-popover shadow-sm">
-          {results.map((movie) => (
+          {results.map((movie, position) => (
             <Link
               key={movie.id}
               href={`/movie/${movie.id}`}
               onClick={() => {
+                track({ name: "open", surface: "search-bar", position });
                 setOpen(false);
                 setFocused(false);
               }}

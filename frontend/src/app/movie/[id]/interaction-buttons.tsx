@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { toggleInteraction, fetchInteractionState, submitRating, RateLimitError } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { track } from "@/lib/telemetry";
 import { Heart, ThumbsDown, Eye, EyeOff, Star } from "lucide-react";
 import Link from "next/link";
 import type { InteractionType } from "@/types/movie";
@@ -63,6 +64,7 @@ export function InteractionButtons({ movieId }: { movieId: string }) {
     setCooldown(true);
     try {
       const resp = await toggleInteraction(session.access_token, movieId, type);
+      if (resp.action === "added") track({ name: type, surface: "title" });
 
       setActiveTypes((prev) => {
         const next = new Set(prev);
@@ -99,6 +101,7 @@ export function InteractionButtons({ movieId }: { movieId: string }) {
 
     try {
       await submitRating(session.access_token, movieId, newScore);
+      if (newScore > 0) track({ name: "rate", surface: "title", count: newScore });
       setRating(newScore);
     } catch (err) {
       if (err instanceof RateLimitError) {
@@ -149,6 +152,8 @@ export function InteractionButtons({ movieId }: { movieId: string }) {
               <button
                 key={star}
                 onClick={() => handleRating(star)}
+                aria-label={`Rate ${star} out of 10`}
+                aria-pressed={star === rating}
                 onMouseEnter={() => setHoverStar(star)}
                 onMouseLeave={() => setHoverStar(0)}
                 className="transition-colors duration-150"

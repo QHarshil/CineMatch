@@ -53,3 +53,18 @@ function parseIPv6(address: string): number[] | null {
   const missing = 8 - head.length - tail.length;
   return missing >= 1 ? [...head, ...new Array<number>(missing).fill(0), ...tail] : null;
 }
+
+/**
+ * The address with its host part dropped before hashing: IPv4 to its /24,
+ * IPv6 to its /48. Returns "" for anything unparseable.
+ */
+export function truncatedAddress(ip: string): string {
+  if (!ip.includes(":")) {
+    const octets = ip.split(".");
+    const valid = octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
+    return valid ? `${octets.slice(0, 3).join(".")}.0/24` : "";
+  }
+  const subject = rateLimitSubject(ip);
+  if (!subject.endsWith("::/64")) return subject.includes(":") ? "" : truncatedAddress(subject);
+  return `${subject.split(":").slice(0, 3).join(":")}::/48`;
+}

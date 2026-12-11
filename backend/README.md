@@ -129,7 +129,7 @@ Natural-language search. The query is embedded with `gemini-embedding-001` (`RET
 }
 ```
 
-A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, a free-tier 429, or Gemini down or slower than 5 seconds), and `cached` when Supabase was unreachable and results come from the popular cache.
+A `null` rank means that ranker did not return the title. `retrieval` is `hybrid` when the query was embedded, `keyword` when no embedding was available (no key, daily cap reached, a free-tier 429, Gemini down or slower than 5 seconds, or `X-Keyword-Only: 1` from the Worker), and `cached` when Supabase was unreachable and results come from the popular cache.
 
 ### Authenticated (require `Authorization: Bearer <supabase-jwt>`)
 

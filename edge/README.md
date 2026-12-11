@@ -72,7 +72,7 @@ Only unauthenticated GETs to `/movies`, `/movies/{id}`, `/search` and `/discover
 
 ## Gemini region gate
 
-Gemini's unpaid tier may not serve users in the European Economic Area, Switzerland or the United Kingdom. For a visitor whose `request.cf.country` is one of those (`src/region.ts`), POST `/assistant` gets a 451 with a message the assistant page shows, and `/discover` reaches the backend with `X-Keyword-Only: 1`, so the query is matched by keywords and title without an embedding. Those keyword-only results are cached under their own key. The Worker drops `X-Keyword-Only` from every client request.
+Gemini's free tier may not serve users in the European Economic Area, Switzerland or the United Kingdom. `src/region.ts` lists those countries by the code in `request.cf.country`, plus Tor and unknown addresses. For those visitors, POST `/assistant` gets a 451 with a message the assistant page shows. `/discover` reaches the backend with `X-Keyword-Only: 1`, so the query is matched by keywords and title without an embedding, and those results are cached under their own key. The Worker drops `X-Keyword-Only` from every client request.
 
 ## Origin budget
 

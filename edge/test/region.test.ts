@@ -26,7 +26,14 @@ describe("geminiRestricted", () => {
     expect(geminiRestricted(country)).toBe(true);
   });
 
-  it.each(["US", "CA", "IN", "KR", "TR", "UA", "T1", "XX", "", undefined, 49])("allows %s", (country) => {
+  it.each(["JE", "GI", "T1", "XX"])(
+    "restricts %s, which Cloudflare reports apart from the UK or as unplaceable",
+    (country) => {
+      expect(geminiRestricted(country)).toBe(true);
+    },
+  );
+
+  it.each(["US", "CA", "IN", "KR", "TR", "UA", "", undefined, 49])("allows %s", (country) => {
     expect(geminiRestricted(country)).toBe(false);
   });
 });
@@ -107,6 +114,31 @@ describe("region gate", () => {
     expect(await openAgain.json()).toEqual({ call: 2 });
     expect(restrictedAgain.headers.get("x-edge-cache")).toBe("HIT");
     expect(upstream.forwarded.map((r) => r.headers.get(KEYWORD_ONLY_HEADER))).toEqual(["1", null]);
+  });
+
+  it("marks a signed-in discover from a restricted country keyword-only", async () => {
+    const upstream = mockUpstream();
+    const worker = await loadWorker();
+    await send(
+      worker,
+      testEnv(serviceAccount),
+      fromCountry("DE", uniqueDiscover(), { headers: { Authorization: "Bearer user" } }),
+    );
+    expect(upstream.forwarded[0]?.headers.get(KEYWORD_ONLY_HEADER)).toBe("1");
+  });
+
+  it.each([
+    ["GET", "/assistant/usage"],
+    ["POST", "/assistant/preferences/forget"],
+    ["POST", "/assistant/preferences/keep"],
+  ])("still serves %s %s to a restricted country", async (method, path) => {
+    const upstream = mockUpstream();
+    const worker = await loadWorker();
+    const init: RequestInit = { method, headers: { Authorization: "Bearer user" } };
+    if (method === "POST") init.body = "{}";
+    const response = await send(worker, testEnv(serviceAccount), fromCountry("FR", path, init));
+    expect(response.status).toBe(200);
+    expect(upstream.forwarded).toHaveLength(1);
   });
 
   it("leaves other routes alone for a restricted country", async () => {

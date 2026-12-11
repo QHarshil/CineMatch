@@ -54,3 +54,28 @@ jobs:
           fi
           curl -sSf --max-time 30 -X POST "$VERCEL_DEPLOY_HOOK" -o /dev/null
           echo "production rebuild requested"
+      - name: Fail if any title has no vector
+        # Past the free embedding quota the seed saves titles without vectors
+        # and still exits 0, so the steps above run. This step fails the run.
+        # Those titles get no similar titles, semantic search matches or For
+        # You slots until go run . --reembed runs after midnight Pacific and
+        # the site is rebuilt.
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          missing=$(curl -sSf --max-time 30 -o /dev/null -D - \
+            -H "apikey: $SUPABASE_SECRET_KEY" -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+            -H "Prefer: count=exact" \
+            "${SUPABASE_URL%/}/rest/v1/movies?select=id&embedding=is.null&limit=1" \
+            | tr -d '\r' | awk -F/ 'tolower($0) ~ /^content-range:/ {print $NF}')
+          if [ -z "$missing" ]; then
+            echo "::error::Could not count titles without a vector."
+            exit 1
+          fi
+          if [ "$missing" != "0" ]; then
+            echo "::error::$missing titles have no vector. Run go run . --reembed in scripts/ after midnight Pacific, then rebuild the site."
+            exit 1
+          fi
+          echo "every title has a vector"

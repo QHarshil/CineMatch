@@ -923,3 +923,64 @@ begin
     raise exception 'DELETE or UPDATE with no WHERE clause, which Supabase rejects, in: %', unsafe;
   end if;
 end $$;
+
+-- Only the service role writes interactions and ratings, and only
+-- handle_new_user writes users. Before 0022 a permissive cap policy let anon
+-- insert interactions for any existing user, and a signed-in user could claim
+-- another person's email_hash. Column grants count too.
+do $$
+declare
+  client text;
+  tbl text;
+  priv text;
+begin
+  foreach client in array array['anon', 'authenticated'] loop
+    foreach tbl in array array['public.interactions', 'public.ratings'] loop
+      foreach priv in array array['insert', 'update', 'delete', 'truncate'] loop
+        if has_table_privilege(client, tbl, priv)
+           or (priv in ('insert', 'update') and has_any_column_privilege(client, tbl, priv)) then
+          raise exception '% can % on %', client, priv, tbl;
+        end if;
+      end loop;
+    end loop;
+    if not has_table_privilege(client, 'public.interactions', 'select') then
+      raise exception '% lost select on public.interactions', client;
+    end if;
+    if has_any_column_privilege(client, 'public.users', 'insert')
+       or has_any_column_privilege(client, 'public.users', 'update') then
+      raise exception '% can write public.users', client;
+    end if;
+  end loop;
+  foreach tbl in array array['public.interactions', 'public.ratings'] loop
+    foreach priv in array array['select', 'insert', 'update', 'delete'] loop
+      if not has_table_privilege('service_role', tbl, priv) then
+        raise exception 'service_role lost % on %', priv, tbl;
+      end if;
+    end loop;
+  end loop;
+  if exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'interactions' and policyname = 'interactions_insert_cap') then
+    raise exception 'interactions_insert_cap still exists';
+  end if;
+end $$;
+
+-- The same two writes as a client would send them. The WHERE uses a literal
+-- ID: this stub grants no usage on schema auth, so auth.uid() would raise the
+-- same insufficient_privilege the block expects.
+set role anon;
+do $$
+begin
+  insert into public.interactions (user_id, movie_id, type)
+  select '00000000-0000-0000-0000-0000000000b2', id, 'like' from public.movies limit 1;
+  raise exception 'anon inserted a like for another user';
+exception when insufficient_privilege then null;
+end $$;
+set role authenticated;
+do $$ begin perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false); end $$;
+do $$
+begin
+  update public.users set email_hash = repeat('0', 64) where id = '00000000-0000-0000-0000-0000000000b2';
+  raise exception 'a signed-in user changed its email_hash';
+exception when insufficient_privilege then null;
+end $$;
+do $$ begin perform set_config('request.jwt.claim.sub', '', false); end $$;
+reset role;

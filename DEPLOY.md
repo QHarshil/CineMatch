@@ -158,6 +158,9 @@ current release three steps depend on each other:
 - Turnstile: deploy the frontend with the site key before enabling CAPTCHA in
   Supabase (see Guest sessions).
 
+`0022` revokes client writes on `interactions`, `ratings` and `users`. It has
+no ordering constraint, because no client writes these tables.
+
 Moving a public deployment behind the Worker:
 
 1. `bash deploy/service-accounts.sh`, then deploy the Worker (`edge/README.md`).
@@ -266,7 +269,7 @@ browser is allowed to call the Worker once this is set and rebuilt.
 seeder then recomputes every title's stored similar titles.
 `/movie/[id]` pages are built at deploy time and never regenerated, so a new
 title's page is a 404, and changed ratings and similar titles stay as they
-were, until the next production build. The workflow's last step requests that build
+were, until the next production build. The workflow's rebuild step requests that build
 through a Vercel deploy hook stored as the `VERCEL_DEPLOY_HOOK` repo secret.
 Deploy hooks need the Vercel project connected to its Git repository. Without
 the secret the step only warns, and a manual `vercel --prod` from the repo root
@@ -315,6 +318,12 @@ Prometheus endpoint at `/customer/v1/privileged/metrics` (basic auth
 `service_role` and the secret key) shows swap (`node_vmstat_pswpin`,
 `node_vmstat_pswpout`) and per-disk reads; its values refresh about once a
 minute, so compare samples a few minutes apart.
+
+Every frontend build renders all 2,060 title pages with four or five Supabase
+requests each, about 8,800 in all. On 2026-12-10 UTC the ten minutes around
+one such build averaged 10 MB/s of root-disk reads, twice the baseline.
+`frontend/vercel.json` therefore turns off Git-triggered builds for every
+branch except `main`, so pushing a feature branch builds nothing.
 
 ## Tracing
 

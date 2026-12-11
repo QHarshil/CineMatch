@@ -30,6 +30,17 @@ describe("next.config", () => {
     expect(csp).not.toContain("fonts.gstatic.com");
   });
 
+  it("allows only this project's Supabase host in connect-src", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://abcdefghijklmnop.supabase.co/");
+    vi.resetModules();
+    const { default: config } = await import("../next.config");
+
+    const sources = (await cspDirective(config, "connect-src")).split(" ");
+    expect(sources).toContain("https://abcdefghijklmnop.supabase.co");
+    expect(sources).toContain("wss://abcdefghijklmnop.supabase.co");
+    expect(sources.filter((source) => source.includes("*"))).toEqual([]);
+  });
+
   it("allows exactly the API origin from NEXT_PUBLIC_API_URL in connect-src", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api-proxy.example.workers.dev/v1/");
     vi.resetModules();

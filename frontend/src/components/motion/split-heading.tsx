@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, type ElementType } from "react";
-import { EASE_OUT, MOTION_OK, SplitText, gsap, useGSAP } from "@/lib/motion";
+import { useEffect, useRef, type ElementType } from "react";
+import { useMotion } from "@/lib/motion-loader";
 
 interface SplitHeadingProps {
   text: string;
@@ -20,36 +20,36 @@ interface SplitHeadingProps {
 export function SplitHeading({ text, as: Tag = "h2", className, delay = 0 }: SplitHeadingProps) {
   const ref = useRef<HTMLElement>(null);
 
-  useGSAP(
-    () => {
-      const el = ref.current;
-      if (!el) return;
-      const mm = gsap.matchMedia();
-      mm.add(MOTION_OK, () => {
-        let split: SplitText | undefined;
-        // Split after webfonts load so line breaks match the final layout.
-        document.fonts.ready.then(() => {
-          split = SplitText.create(el, {
-            type: "lines,words",
-            mask: "lines",
-            autoSplit: true,
-            onSplit: (self) =>
-              gsap.from(self.words, {
-                yPercent: 110,
-                duration: 1,
-                delay,
-                ease: EASE_OUT,
-                stagger: 0.035,
-                scrollTrigger: { trigger: el, start: "top 88%", once: true },
-              }),
-          });
+  const motion = useMotion();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !motion || motion.onScreenOrAbove(el)) return;
+    const { EASE_OUT, MOTION_OK, SplitText, gsap } = motion;
+    const mm = gsap.matchMedia();
+    mm.add(MOTION_OK, () => {
+      let split: ReturnType<typeof SplitText.create> | undefined;
+      // Split after webfonts load so line breaks match the final layout.
+      document.fonts.ready.then(() => {
+        split = SplitText.create(el, {
+          type: "lines,words",
+          mask: "lines",
+          autoSplit: true,
+          onSplit: (self) =>
+            gsap.from(self.words, {
+              yPercent: 110,
+              duration: 1,
+              delay,
+              ease: EASE_OUT,
+              stagger: 0.035,
+              scrollTrigger: { trigger: el, start: "top 88%", once: true },
+            }),
         });
-        return () => split?.revert();
       });
-      return () => mm.revert();
-    },
-    { scope: ref, dependencies: [text] },
-  );
+      return () => split?.revert();
+    });
+    return () => mm.revert();
+  }, [motion, text, delay]);
 
   return (
     <Tag ref={ref} className={className}>

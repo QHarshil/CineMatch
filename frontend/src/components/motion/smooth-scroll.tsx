@@ -1,40 +1,32 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { ReactLenis, useLenis, type LenisRef } from "lenis/react";
-import { gsap, ScrollTrigger } from "@/lib/motion";
+import { useEffect, type ReactNode } from "react";
+import { useMotion } from "@/lib/motion-loader";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
-
-function ScrollTriggerSync() {
-  useLenis(() => ScrollTrigger.update());
-  return null;
-}
 
 /**
  * Lenis smooth scrolling driven by GSAP's ticker, so ScrollTrigger reads the
- * same scroll position Lenis renders. Off under reduced motion. Nested
- * scroll areas opt out with data-lenis-prevent.
+ * same scroll position Lenis renders. Starts once the motion chunk loads, and
+ * stays off under reduced motion. Nested scroll areas opt out with
+ * data-lenis-prevent.
  */
 export function SmoothScroll({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion();
-  const lenisRef = useRef<LenisRef>(null);
+  const motion = useMotion();
 
   useEffect(() => {
-    if (reduced) return;
-    // ReactLenis creates its instance after this effect runs, so the ref is
-    // read on every tick. Reading it once here left wheel input blocked with
-    // nothing driving the scroll.
-    const tick = (seconds: number) => lenisRef.current?.lenis?.raf(seconds * 1000);
+    if (reduced || !motion) return;
+    const { gsap, Lenis, ScrollTrigger } = motion;
+    const lenis = new Lenis({ autoRaf: false, lerp: 0.12, allowNestedScroll: true });
+    lenis.on("scroll", () => ScrollTrigger.update());
+    const tick = (seconds: number) => lenis.raf(seconds * 1000);
     gsap.ticker.add(tick);
     gsap.ticker.lagSmoothing(0);
-    return () => gsap.ticker.remove(tick);
-  }, [reduced]);
+    return () => {
+      gsap.ticker.remove(tick);
+      lenis.destroy();
+    };
+  }, [reduced, motion]);
 
-  if (reduced) return <>{children}</>;
-  return (
-    <ReactLenis root ref={lenisRef} options={{ autoRaf: false, lerp: 0.12, allowNestedScroll: true }}>
-      <ScrollTriggerSync />
-      {children}
-    </ReactLenis>
-  );
+  return <>{children}</>;
 }

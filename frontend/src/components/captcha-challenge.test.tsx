@@ -59,7 +59,7 @@ describe("CaptchaChallenge", () => {
 
     expect(turnstile.render).toHaveBeenCalledWith(
       expect.any(HTMLElement),
-      expect.objectContaining({ sitekey: TEST_SITE_KEY, action: "magic_link" }),
+      expect.objectContaining({ sitekey: TEST_SITE_KEY, action: "magic_link", theme: "dark" }),
     );
     expect(turnstile.remove).toHaveBeenCalledWith("widget-1");
     expect(screen.queryByText("Checking this browser")).not.toBeInTheDocument();

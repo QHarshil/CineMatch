@@ -60,7 +60,7 @@ export function CaptchaChallenge({ ref, action, className }: CaptchaChallengePro
             widget.id = api.render(container.current, {
               sitekey: siteKey,
               action,
-              theme: "light",
+              theme: "dark",
               size: "flexible",
               callback: resolve,
               "error-callback": (code) => reject(new CaptchaError(code)),

@@ -117,6 +117,62 @@ describe("TasteBuilder", () => {
     expect(JSON.parse(localStorage.getItem("cinematch:taste") ?? "[]")).toEqual(["s1"]);
   });
 
+  const TWELVE_SEEDS = [
+    ...SEEDS,
+    seed("s7", "Coco", ["Animation", "Family"]),
+    seed("s8", "Ran", ["Drama"]),
+    seed("s9", "Jaws", ["Thriller"]),
+    seed("s10", "Rocky", ["Drama"]),
+    seed("s11", "Ikiru", ["Drama"]),
+    seed("s12", "Brazil", ["Comedy"]),
+  ];
+  const seedItem = (title: string) => pickButton(title).closest("li");
+
+  it("hides the last six seeds on phones until asked, then focuses the first one shown", async () => {
+    await renderBuilder({ seeds: TWELVE_SEEDS });
+    expect(seedItem("Alien")).not.toHaveClass("max-sm:hidden");
+    expect(seedItem("Coco")).toHaveClass("max-sm:hidden");
+    expect(seedItem("Brazil")).toHaveClass("max-sm:hidden");
+    const showMore = screen.getByRole("button", { name: "Show 6 more" });
+    expect(showMore).toHaveClass("sm:hidden");
+
+    fireEvent.click(showMore);
+
+    expect(seedItem("Coco")).not.toHaveClass("max-sm:hidden");
+    expect(seedItem("Brazil")).not.toHaveClass("max-sm:hidden");
+    expect(screen.queryByRole("button", { name: /^show \d+ more$/i })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(pickButton("Coco"));
+  });
+
+  it("focuses the list when the seeds it shows are disabled by the five-pick cap", async () => {
+    await renderBuilder({ seeds: TWELVE_SEEDS });
+    for (const title of ["Arrival", "Dark", "Heat", "Fargo", "Up"]) fireEvent.click(pickButton(title));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 6 more" }));
+
+    expect(pickButton("Coco")).toBeDisabled();
+    expect(document.activeElement).toBe(screen.getByRole("list", { name: "Titles to pick from" }));
+  });
+
+  it("shows every seed when a stored pick is in the hidden rows, and keeps them after unpicking it", async () => {
+    localStorage.setItem("cinematch:taste", JSON.stringify(["s9"]));
+    await renderBuilder({ seeds: TWELVE_SEEDS });
+    expect(seedItem("Jaws")).not.toHaveClass("max-sm:hidden");
+    expect(seedItem("Brazil")).not.toHaveClass("max-sm:hidden");
+    expect(screen.queryByRole("button", { name: /^show \d+ more$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(pickButton("Jaws"));
+
+    expect(pickButton("Jaws")).toHaveAttribute("aria-pressed", "false");
+    expect(seedItem("Jaws")).not.toHaveClass("max-sm:hidden");
+    expect(screen.queryByRole("button", { name: /^show \d+ more$/i })).not.toBeInTheDocument();
+  });
+
+  it("has no show-more button with six seeds", async () => {
+    await renderBuilder();
+    expect(screen.queryByRole("button", { name: /^show \d+ more$/i })).not.toBeInTheDocument();
+  });
+
   it("shows at most six recommendations", async () => {
     const many = Array.from({ length: 8 }, (_, i) => near(`m${i}`, `Title ${i}`, ["Drama"], 0.9 - i / 100));
     await renderBuilder({ neighbors: { s1: many } });

@@ -75,7 +75,9 @@ export function AgentTrace({ exchange }: { exchange?: Exchange }) {
                   : `${step.count ?? 0} results · ${step.latencyMs ?? 0} ms${step.retrieval ? ` · ${step.retrieval}` : ""}`}
             </p>
             {step.titles && step.titles.length > 0 && (
-              <p className="mt-1 font-serif text-xs italic text-muted-foreground">{step.titles.join(", ")}</p>
+              <p className="mt-1 font-[family-name:var(--font-newsreader-italic)] text-xs italic text-muted-foreground">
+                {step.titles.join(", ")}
+              </p>
             )}
           </li>
         ))}

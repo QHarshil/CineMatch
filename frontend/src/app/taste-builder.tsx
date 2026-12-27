@@ -12,6 +12,8 @@ import { tmdbImage } from "@/lib/tmdb-image";
 const GOAL = 3;
 const MAX_PICKS = 5;
 const SHOWN_RECOMMENDATIONS = 6;
+// Phones show two rows of seeds until asked. Lazy posters in a hidden row are not fetched.
+const PHONE_SEEDS = 6;
 
 const tastePicks = createLocalIdList("cinematch:taste", MAX_PICKS);
 
@@ -31,10 +33,12 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
   const saved = savedTitles.use();
   const [muted, setMuted] = useState<ReadonlySet<string>>(new Set());
   const [profileBelow, setProfileBelow] = useState(true);
+  const [moreSeeds, setMoreSeeds] = useState(false);
   const profileRef = useRef<HTMLElement>(null);
   const profileHeadingRef = useRef<HTMLHeadingElement>(null);
   const traitsRef = useRef<HTMLDivElement>(null);
   const savedListRef = useRef<HTMLUListElement>(null);
+  const seedGridRef = useRef<HTMLUListElement>(null);
   const afterRender = useRef<(() => void) | null>(null);
 
   const picked = useMemo(() => seeds.filter((seed) => pickedIds.includes(seed.id)), [seeds, pickedIds]);
@@ -55,6 +59,8 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
   }, [neighbors, saved]);
   const count = picked.length;
   const hasProfile = count > 0;
+  // A stored pick in the hidden rows would be selected but out of sight.
+  const allSeedsShown = moreSeeds || seeds.slice(PHONE_SEEDS).some((seed) => pickedIds.includes(seed.id));
 
   // Removing a focused control unmounts it, so focus moves once React has re-rendered.
   useEffect(() => {
@@ -79,11 +85,23 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
   // current picks are written back.
   function togglePick(id: string, position: number) {
     const current = picked.map((seed) => seed.id);
+    // Unpicking a stored pick from the hidden rows would hide the poster just tapped.
+    if (position >= PHONE_SEEDS) setMoreSeeds(true);
     if (current.includes(id)) tastePicks.set(current.filter((pickedId) => pickedId !== id));
     else {
       tastePicks.set([...current, id]);
       track({ name: "taste_pick", surface: "home:taste", position });
     }
+  }
+
+  function showMoreSeeds() {
+    // At five picks the revealed seeds are disabled, so focus falls back to the list.
+    afterRender.current = () => {
+      const buttons = seedGridRef.current?.querySelectorAll<HTMLButtonElement>("li > button") ?? [];
+      const target = [...buttons].slice(PHONE_SEEDS).find((button) => !button.disabled) ?? seedGridRef.current;
+      target?.focus();
+    };
+    setMoreSeeds(true);
   }
 
   function toggleTrait(trait: string) {
@@ -162,6 +180,8 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
       </section>
 
       <ul
+        ref={seedGridRef}
+        tabIndex={-1}
         aria-label="Titles to pick from"
         className="grid grid-cols-3 gap-px border-y border-border bg-border sm:grid-cols-4 lg:grid-cols-6"
       >
@@ -169,7 +189,10 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
           const selected = pickedIds.includes(seed.id);
           const full = !selected && count >= MAX_PICKS;
           return (
-            <li key={seed.id} className="bg-background">
+            <li
+              key={seed.id}
+              className={index >= PHONE_SEEDS && !allSeedsShown ? "bg-background max-sm:hidden" : "bg-background"}
+            >
               <button
                 type="button"
                 aria-pressed={selected}
@@ -182,7 +205,7 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
                   alt={seed.title}
                   fill
                   sizes="(min-width: 1024px) 192px, (min-width: 640px) 25vw, 33vw"
-                  loading={index < 6 ? "eager" : "lazy"}
+                  loading={index < PHONE_SEEDS ? "eager" : "lazy"}
                   fetchPriority={index < 3 ? "high" : "auto"}
                   className="object-cover"
                 />
@@ -207,6 +230,16 @@ export function TasteBuilder({ seeds, neighbors }: TasteBuilderProps) {
           );
         })}
       </ul>
+      {!allSeedsShown && seeds.length > PHONE_SEEDS && (
+        <button
+          type="button"
+          onClick={showMoreSeeds}
+          className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 border-b border-border font-mono text-xs text-primary transition-colors hover:bg-primary/10 sm:hidden"
+        >
+          <Plus aria-hidden="true" className="size-4" />
+          Show {seeds.length - PHONE_SEEDS} more
+        </button>
+      )}
 
       {count > 0 && (
         <section

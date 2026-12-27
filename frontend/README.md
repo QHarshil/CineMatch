@@ -83,17 +83,20 @@ icons.
 
 ## Motion
 
-All motion lives in `src/components/motion/` and runs only under
-`(prefers-reduced-motion: no-preference)`. Markup renders complete first, so
-content reads the same with JavaScript off. Lenis and GSAP load with the
-landing page only. Above-the-fold headlines use the CSS `rise-in` entrance,
-which animates only their offset, so the text counts toward LCP at first paint.
+Motion runs only under `(prefers-reduced-motion: no-preference)`. Markup
+renders complete first, so content reads the same with JavaScript off. Only the
+landing page uses Lenis and GSAP. `src/lib/motion-loader.ts` imports them after
+the load event, once the main thread is idle, so the page's own scripts and
+images download first. Headings, counters and bars already on screen or
+scrolled past at that point skip their entrance. Above-the-fold headlines use
+the CSS `rise-in` entrance, which animates only their offset, so the text
+counts toward LCP at first paint.
 
 - **Lenis** (`smooth-scroll.tsx`) smooths page scroll on GSAP's ticker, so
   ScrollTrigger reads the position Lenis renders. Nested scroll areas opt out
   with `data-lenis-prevent`.
-- **GSAP**: `Reveal`, `SplitHeading` (SplitText line reveal), `CountUp`, and
-  the pinned assistant story on the landing page.
+- **GSAP**: `SplitHeading` (SplitText line reveal), `CountUp`, and the pinned
+  assistant story on the landing page.
 - **React Bits**: `SplitHeading` and `SpotlightCard` are adapted from React
   Bits. The spotlight writes pointer position to CSS variables, so the mouse
   never triggers a re-render.

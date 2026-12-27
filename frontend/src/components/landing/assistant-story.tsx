@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
-import { MOTION_OK, ScrollTrigger, gsap, useGSAP } from "@/lib/motion";
+import { useMotion } from "@/lib/motion-loader";
 
 interface Step {
   n: string;
@@ -171,43 +171,43 @@ export function AssistantStory() {
   const ref = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
 
-  useGSAP(
-    () => {
-      const el = ref.current;
-      if (!el) return;
-      const steps = gsap.utils.toArray<HTMLElement>("[data-step]", el);
-      const triggers = steps.map((step, i) =>
-        ScrollTrigger.create({
-          trigger: step,
-          start: "top 55%",
-          end: "bottom 55%",
-          onToggle: (self) => {
-            if (self.isActive) setActive(i);
-          },
-        }),
-      );
-      const mm = gsap.matchMedia();
-      mm.add(MOTION_OK, () => {
-        gsap.utils.toArray<HTMLElement>("[data-visual]", el).forEach((visual) => {
-          const bars = visual.querySelectorAll("[data-bar]");
-          if (bars.length === 0) return;
-          gsap.from(bars, {
-            scaleX: 0,
-            transformOrigin: "left center",
-            duration: 0.9,
-            ease: "power2.out",
-            stagger: 0.05,
-            scrollTrigger: { trigger: visual, start: "top 80%", once: true },
-          });
+  const motion = useMotion();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !motion) return;
+    const { MOTION_OK, ScrollTrigger, gsap, onScreenOrAbove } = motion;
+    const steps = gsap.utils.toArray<HTMLElement>("[data-step]", el);
+    const triggers = steps.map((step, i) =>
+      ScrollTrigger.create({
+        trigger: step,
+        start: "top 55%",
+        end: "bottom 55%",
+        onToggle: (self) => {
+          if (self.isActive) setActive(i);
+        },
+      }),
+    );
+    const mm = gsap.matchMedia();
+    mm.add(MOTION_OK, () => {
+      gsap.utils.toArray<HTMLElement>("[data-visual]", el).forEach((visual) => {
+        const bars = visual.querySelectorAll("[data-bar]");
+        if (bars.length === 0 || onScreenOrAbove(visual)) return;
+        gsap.from(bars, {
+          scaleX: 0,
+          transformOrigin: "left center",
+          duration: 0.9,
+          ease: "power2.out",
+          stagger: 0.05,
+          scrollTrigger: { trigger: visual, start: "top 80%", once: true },
         });
       });
-      return () => {
-        triggers.forEach((t) => t.kill());
-        mm.revert();
-      };
-    },
-    { scope: ref },
-  );
+    });
+    return () => {
+      triggers.forEach((t) => t.kill());
+      mm.revert();
+    };
+  }, [motion]);
 
   return (
     <div ref={ref} className="grid lg:grid-cols-2">

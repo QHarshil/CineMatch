@@ -15,11 +15,10 @@ const fraunces = Fraunces({
   preload: false,
 });
 
-// Italic is kept for the assistant trace's title lists.
+// Italic is declared in assistant/page.tsx, the only route that uses it.
 const newsreader = Newsreader({
   variable: "--font-newsreader",
   subsets: ["latin"],
-  style: ["normal", "italic"],
   display: "swap",
 });
 
